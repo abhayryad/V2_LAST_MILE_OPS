@@ -1,0 +1,54 @@
+{
+  "ET_HEAD": {
+    "SALES_ORDER_CODE": "SO-1001",
+    "DISPLAY_ORDER_CODE": "DO-1001",
+    "ST_CD": "B03",
+    "DISPLAY_ORDER_DATE": "20260716",
+    "DISPLAY_ORDER_TIME": "143000",
+    "CUSTOMER_CODE": "CUST001",
+    "CUSTOMER_NAME": "Test Customer",
+    "CHANNEL": "WEB",
+    "NOTIFICATION_EMAIL": "cust@example.com",
+    "NOTIFICATION_MOBILE": "9999999999",
+    "CASH_ON_DELIVERY": "NO",
+    "PAYMENT_INSTRUMENT": "PREPAID",
+    "SHIPPING_CHARGES": 0.0,
+    "GIFTWRAP_CHARGES": 0.0,
+    "COD_CHARGES": 0.0,
+    "PICK_FROM_STORE": "B03"
+  },
+  "ET_ADD": {
+    "BILL_TO_NAME1": "Test Customer",
+    "BILL_TO_ADDRESSLINE1": "123 Main St",
+    "BILL_TO_CITY": "Noida",
+    "BILL_TO_STATE": "Uttar Pradesh",
+    "BILL_TO_COUNTRY": "India",
+    "BILL_TO_PINCODE": "201301",
+    "BILL_TO_PHONE": "9999999999",
+    "BILL_TO_EMAIL": "cust@example.com",
+    "SHIP_TO_NAME": "Test Customer",
+    "SHIP_TO_ADDRESSLINE1": "123 Main St",
+    "SHIP_TO_CITY": "Noida",
+    "SHIP_TO_STATE": "Uttar Pradesh",
+    "SHIP_TO_COUNTRY": "India",
+    "SHIP_TO_PINCODE": "201301",
+    "SHIP_TO_PHONE": "9999999999",
+    "SHIP_TO_EMAIL": "cust@example.com"
+  },
+  "ET_ITEM": [
+    {
+      "ITEM_NO": "01",
+      "ITEM_SKU": "100000000012345678",
+      "ST_CD": "B03",
+      "MRP": 999.0,
+      "SALE_VALUE": 899.0,
+      "DISCOUNT": 100.0,
+      "CGST_RATE": "2.5",
+      "SGST_RATE": "2.5",
+      "IGST_RATE": "0",
+      "CGST_VALUE": 22.48,
+      "SGST_VALUE": 22.48,
+      "IGST_VALUE": 0.0
+    }
+  ]
+}

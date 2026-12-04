@@ -1,0 +1,655 @@
+{
+  "run": "12041000",
+  "schema": "ECOM_TEST",
+  "results": [
+    {
+      "id": "1",
+      "title": "Sample order as-is",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 201",
+        "PASS: action = 'CREATED'",
+        "PASS: rows head/items/addr = (1, 1, 1)",
+        "PASS: raw status = 'LOADED'",
+        "PASS: date = '2026-07-16'",
+        "PASS: time = '14:30:00'",
+        "PASS: ITEM_NO = 1",
+        "PASS: CGST_RATE = '2.50'",
+        "PASS: status = 'NEW'",
+        "PASS: vendor = 'UT'"
+      ],
+      "secs": 2.9
+    },
+    {
+      "id": "2",
+      "title": "Order with 3 items",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 201",
+        "PASS: items in reply = 3",
+        "PASS: item rows = 3"
+      ],
+      "secs": 0.2
+    },
+    {
+      "id": "3",
+      "title": "COD order (YES and X)",
+      "ok": true,
+      "checks": [
+        "PASS: YES: HTTP = 201",
+        "PASS: YES: IS_COD = True",
+        "PASS: YES: COD_CHARGES = '25.00'",
+        "PASS: X: HTTP = 201",
+        "PASS: X: IS_COD = True",
+        "PASS: X: COD_CHARGES = '25.00'"
+      ],
+      "secs": 0.3
+    },
+    {
+      "id": "4",
+      "title": "Prepaid / UPI",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 201",
+        "PASS: IS_COD = False",
+        "PASS: PAYMENT = 'UPI'"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "5",
+      "title": "Inter-state (IGST)",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 201",
+        "PASS: IGST_RATE = '5.00'",
+        "PASS: IGST_VALUE = '44.96'",
+        "PASS: CGST_VALUE = '0.00'"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "6",
+      "title": "Optional fields and ET_ADD left out",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 201",
+        "PASS: address rows = 0",
+        "PASS: email NULL = None",
+        "PASS: GST NULL = None"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "7",
+      "title": "Ship-to latitude / longitude",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 201",
+        "PASS: lat = '28.4588498'",
+        "PASS: long = '77.0197426'"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "8",
+      "title": "Order from GH",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 201",
+        "PASS: reply vendor = 'GH'",
+        "PASS: VENDOR_NAME = 'GH'"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "9",
+      "title": "Same order sent twice (retry)",
+      "ok": true,
+      "checks": [
+        "PASS: 1st HTTP = 201",
+        "PASS: 2nd HTTP = 200",
+        "PASS: 2nd action = 'UPDATED'",
+        "PASS: head/items = (1, 1)",
+        "PASS: raw rows = 2",
+        "PASS: UPDATED_AT after CREATED_AT"
+      ],
+      "secs": 1.2
+    },
+    {
+      "id": "10",
+      "title": "Re-send with changed values",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 200",
+        "PASS: phone = '8888888888'",
+        "PASS: name = 'Changed Name'"
+      ],
+      "secs": 0.3
+    },
+    {
+      "id": "11",
+      "title": "Re-send with one item removed",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 200",
+        "PASS: item nos = [1, 2]"
+      ],
+      "secs": 0.2
+    },
+    {
+      "id": "12",
+      "title": "Re-send with one item added",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 200",
+        "PASS: item nos = [1, 2]"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "13",
+      "title": "Same order code from the other vendor",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 409",
+        "PASS: error_code = 'DUPLICATE_ORDER_CODE'",
+        "PASS: vendor stays = 'UT'",
+        "PASS: GH raw = 'REJECTED'"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "14",
+      "title": "Re-send after store accepted",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 409",
+        "PASS: error_code = 'ORDER_LOCKED'",
+        "PASS: name unchanged = 'Test Customer'"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "15",
+      "title": "Missing SALES_ORDER_CODE",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 422",
+        "PASS: error field ET_HEAD.SALES_ORDER_CODE",
+        "PASS: no head row = 0",
+        "PASS: raw REJECTED = 'REJECTED'"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "16",
+      "title": "No items",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 422",
+        "PASS: error field ET_ITEM",
+        "PASS: no head row = 0",
+        "PASS: raw REJECTED = 'REJECTED'"
+      ],
+      "secs": 0.0
+    },
+    {
+      "id": "17",
+      "title": "Item without SKU",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 422",
+        "PASS: error field ET_ITEM[0].ITEM_SKU",
+        "PASS: no head row = 0",
+        "PASS: raw REJECTED = 'REJECTED'"
+      ],
+      "secs": 0.0
+    },
+    {
+      "id": "18a",
+      "title": "Date 16-07-2026",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 422",
+        "PASS: error field DISPLAY_ORDER_DATE",
+        "PASS: no head row = 0",
+        "PASS: raw REJECTED = 'REJECTED'"
+      ],
+      "secs": 0.3
+    },
+    {
+      "id": "18b",
+      "title": "Date 2026/07/16",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 422",
+        "PASS: error field DISPLAY_ORDER_DATE",
+        "PASS: no head row = 0",
+        "PASS: raw REJECTED = 'REJECTED'"
+      ],
+      "secs": 0.0
+    },
+    {
+      "id": "18c",
+      "title": "Date 20261332 (impossible)",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 422",
+        "PASS: error field DISPLAY_ORDER_DATE",
+        "PASS: no head row = 0",
+        "PASS: raw REJECTED = 'REJECTED'"
+      ],
+      "secs": 0.0
+    },
+    {
+      "id": "19",
+      "title": "Time 2:30 PM",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 422",
+        "PASS: error field DISPLAY_ORDER_TIME",
+        "PASS: no head row = 0",
+        "PASS: raw REJECTED = 'REJECTED'"
+      ],
+      "secs": 0.0
+    },
+    {
+      "id": "20",
+      "title": "MRP = abc",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 422",
+        "PASS: error field ET_ITEM[0].MRP",
+        "PASS: no head row = 0",
+        "PASS: raw REJECTED = 'REJECTED'"
+      ],
+      "secs": 0.0
+    },
+    {
+      "id": "21",
+      "title": "CASH_ON_DELIVERY = MAYBE",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 422",
+        "PASS: error field CASH_ON_DELIVERY",
+        "PASS: no head row = 0",
+        "PASS: raw REJECTED = 'REJECTED'"
+      ],
+      "secs": 0.0
+    },
+    {
+      "id": "22",
+      "title": "ITEM_NO 01 twice",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 422",
+        "PASS: error field ",
+        "PASS: no head row = 0",
+        "PASS: raw REJECTED = 'REJECTED'"
+      ],
+      "secs": 0.0
+    },
+    {
+      "id": "23a",
+      "title": "Order code over 50 chars",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 422",
+        "PASS: error field SALES_ORDER_CODE",
+        "PASS: no head row = 0",
+        "PASS: raw REJECTED = 'REJECTED'"
+      ],
+      "secs": 0.0
+    },
+    {
+      "id": "23b",
+      "title": "GST number over 15 chars",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 422",
+        "PASS: error field CUSTOMER_GST_NO",
+        "PASS: no head row = 0",
+        "PASS: raw REJECTED = 'REJECTED'"
+      ],
+      "secs": 0.0
+    },
+    {
+      "id": "24",
+      "title": "MRP too big",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 422",
+        "PASS: error field ET_ITEM[0].MRP",
+        "PASS: no head row = 0",
+        "PASS: raw REJECTED = 'REJECTED'"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "25",
+      "title": "GST rate 150",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 422",
+        "PASS: error field ET_ITEM[0].CGST_RATE",
+        "PASS: no head row = 0",
+        "PASS: raw REJECTED = 'REJECTED'"
+      ],
+      "secs": 0.0
+    },
+    {
+      "id": "26",
+      "title": "Broken JSON",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 400",
+        "PASS: error_code = 'INVALID_JSON'",
+        "PASS: raw kept = True",
+        "PASS: raw REJECTED = 'REJECTED'"
+      ],
+      "secs": 0.0
+    },
+    {
+      "id": "27",
+      "title": "ITEM_NO as 1 / 2 / 03",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 201",
+        "PASS: item nos = [1, 2, 3]"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "28",
+      "title": "Rates as number 2.5 and text 2.50",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 201",
+        "PASS: rates = ['2.50', '2.50']"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "29",
+      "title": "Pincode / phone sent as numbers",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 201",
+        "PASS: pincode = '201301'",
+        "PASS: phone = '9876543210'",
+        "PASS: mobile = '9876543210'"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "30",
+      "title": "Time 93000 (no leading zero)",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 201",
+        "PASS: time = '09:30:00'"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "31",
+      "title": "Blank strings become NULL",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 201",
+        "PASS: GST = None",
+        "PASS: CHANNEL = None"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "32",
+      "title": "ET_ITEM as single object",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 201",
+        "PASS: item rows = 1"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "33",
+      "title": "ET_HEAD / ET_ADD wrapped in a list",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 201",
+        "PASS: head/addr = (1, 1)"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "34",
+      "title": "Unknown fields + VENDOR_NAME=GH on UT call",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 201",
+        "PASS: vendor from key = 'UT'",
+        "PASS: extra kept in raw = 'GIFT_MSG'"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "35",
+      "title": "No API key",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 401",
+        "PASS: nothing saved (raw rows) = 0"
+      ],
+      "secs": 0.0
+    },
+    {
+      "id": "36",
+      "title": "Wrong API key",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 401",
+        "PASS: nothing saved (raw rows) = 0"
+      ],
+      "secs": 0.0
+    },
+    {
+      "id": "37",
+      "title": "UT key on GH address",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 401",
+        "PASS: nothing saved (raw rows) = 0"
+      ],
+      "secs": 0.0
+    },
+    {
+      "id": "38",
+      "title": "env=prd (not switched on)",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 400",
+        "PASS: nothing saved (raw rows) = 0"
+      ],
+      "secs": 0.0
+    },
+    {
+      "id": "39",
+      "title": "env missing",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 422",
+        "PASS: nothing saved (raw rows) = 0"
+      ],
+      "secs": 0.0
+    },
+    {
+      "id": "39b",
+      "title": "Lower-case vendor in URL (ecomm_order_post_ut)",
+      "ok": false,
+      "checks": [
+        "FAIL: HTTP = 404 (got 201)",
+        "FAIL: nothing saved (raw rows) = 0 (got 1)"
+      ],
+      "secs": 0.4
+    },
+    {
+      "id": "40",
+      "title": "Body over 1 MB",
+      "ok": true,
+      "checks": [
+        "PASS: HTTP = 413",
+        "PASS: nothing saved = 0"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "42",
+      "title": "Same new order posted twice at the same moment",
+      "ok": true,
+      "checks": [
+        "PASS: both succeeded",
+        "PASS: actions",
+        "PASS: head rows = 1",
+        "PASS: item rows = 1"
+      ],
+      "secs": 2.1
+    },
+    {
+      "id": "G1",
+      "title": "Unknown store code XXXX",
+      "ok": true,
+      "checks": [
+        "PASS: accepted (HTTP 201)"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "G2",
+      "title": "Sale value > MRP",
+      "ok": true,
+      "checks": [
+        "PASS: accepted (HTTP 201)"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "G3",
+      "title": "DISCOUNT != MRP - sale",
+      "ok": true,
+      "checks": [
+        "PASS: accepted (HTTP 201)"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "G4",
+      "title": "GST value != sale x rate",
+      "ok": true,
+      "checks": [
+        "PASS: accepted (HTTP 201)"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "G5",
+      "title": "0% rate but GST charged",
+      "ok": true,
+      "checks": [
+        "PASS: accepted (HTTP 201)"
+      ],
+      "secs": 0.2
+    },
+    {
+      "id": "G6",
+      "title": "Negative MRP / sale value",
+      "ok": true,
+      "checks": [
+        "PASS: accepted (HTTP 201)"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "G7",
+      "title": "Phone 'abc', pincode '12', bad email",
+      "ok": true,
+      "checks": [
+        "PASS: accepted (HTTP 201)"
+      ],
+      "secs": 0.2
+    },
+    {
+      "id": "G8",
+      "title": "Same SKU on two lines",
+      "ok": true,
+      "checks": [
+        "PASS: accepted (HTTP 201)"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "G9",
+      "title": "Order date far in the future",
+      "ok": true,
+      "checks": [
+        "PASS: accepted (HTTP 201)"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "G10",
+      "title": "Order date 10 years old",
+      "ok": true,
+      "checks": [
+        "PASS: accepted (HTTP 201)"
+      ],
+      "secs": 0.1
+    },
+    {
+      "id": "G11",
+      "title": "No ST_CD at all",
+      "ok": true,
+      "checks": [
+        "PASS: accepted (HTTP 201)"
+      ],
+      "secs": 0.2
+    },
+    {
+      "id": "G12",
+      "title": "Payment COD but CASH_ON_DELIVERY=NO",
+      "ok": true,
+      "checks": [
+        "PASS: accepted (HTTP 201)"
+      ],
+      "secs": 0.2
+    },
+    {
+      "id": "G13",
+      "title": "Item ST_CD different from header ST_CD",
+      "ok": true,
+      "checks": [
+        "PASS: accepted (HTTP 201)"
+      ],
+      "secs": 0.2
+    },
+    {
+      "id": "G14",
+      "title": "Quantity: same SKU, no qty field exists",
+      "ok": true,
+      "checks": [
+        "PASS: accepted (HTTP 201)"
+      ],
+      "secs": 0.2
+    },
+    {
+      "id": "G15",
+      "title": "Order code with spaces / special chars",
+      "ok": true,
+      "checks": [
+        "PASS: accepted (HTTP 201)"
+      ],
+      "secs": 0.2
+    }
+  ]
+}

@@ -1,0 +1,604 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>V2 Dispatch Order Simulator</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --panel: #ffffff; --line: #e3e5e9; --text: #1b1f24; --muted: #646b75;
+    --brand: #1f5fbf; --brand-ink: #ffffff; --soft: #eef3fb;
+    --ok: #1d7a46; --ok-soft: #e6f4ec; --warn: #9a5b00; --warn-soft: #fdf3e1;
+    --bad: #b42318; --bad-soft: #fdecea; --chip: #eef0f3; --code: #f6f7f9; --skip: #a3a9b1;
+    --radius: 10px; --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111418; --panel: #1a1f25; --line: #2b323b; --text: #e7eaee; --muted: #9aa3ad;
+      --brand: #5b9cff; --brand-ink: #0b1220; --soft: #1d2a3d;
+      --ok: #5cc98a; --ok-soft: #16301f; --warn: #f0b24f; --warn-soft: #33270f;
+      --bad: #ff7b6e; --bad-soft: #3a1a17; --chip: #242b33; --code: #14181d; --skip: #5d6570; --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
+           padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 650; }
+  header .grow { flex: 1; }
+  header a { color: var(--brand); font-weight: 600; text-decoration: none; font-size: 13px; }
+  select, input, textarea, button { font: inherit; color: inherit; }
+  select, input, textarea { background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+                            padding: 7px 10px; min-width: 0; width: 100%; }
+  input:focus, select:focus, textarea:focus { outline: 2px solid var(--brand); outline-offset: -1px; }
+  textarea { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  button { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 8px 14px;
+           cursor: pointer; font-weight: 600; white-space: nowrap; }
+  button.primary { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
+  button.link { border: 0; background: none; color: var(--brand); padding: 2px 4px; }
+  button:disabled { opacity: .55; cursor: wait; }
+
+  main { display: grid; grid-template-columns: 440px minmax(0, 1fr); gap: 16px; padding: 16px 20px;
+         max-width: 1500px; margin: 0 auto; align-items: start; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; padding: 12px 16px; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+           box-shadow: var(--shadow); padding: 16px 18px; min-width: 0; }
+  .panel + .panel { margin-top: 16px; }
+  h2 { margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .fields label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); min-width: 0; }
+  .fields .wide { grid-column: 1 / -1; }
+  @media (max-width: 420px) { .fields { grid-template-columns: 1fr; } }
+  .muted { color: var(--muted); font-size: 13px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .between { justify-content: space-between; }
+
+  .scenarios { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  @media (max-width: 420px) { .scenarios { grid-template-columns: 1fr; } }
+  .scenario { text-align: left; font-weight: 400; white-space: normal; padding: 9px 11px; display: flex; flex-direction: column; gap: 2px; }
+  .scenario b { font-weight: 650; font-size: 13px; }
+  .scenario span { font-size: 12px; color: var(--muted); }
+  .scenario .expect { font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+  .target { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 12px; }
+  .target button { text-align: left; white-space: normal; padding: 9px 11px; display: flex; flex-direction: column; gap: 2px; font-weight: 400; }
+  .target button b { font-weight: 650; font-size: 13px; }
+  .target button span { font-size: 12px; color: var(--muted); }
+  .target button[aria-pressed="true"] { border-color: var(--brand); background: var(--soft); outline: 1px solid var(--brand); }
+  .callbox { margin-top: 10px; font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; background: var(--soft);
+             border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; word-break: break-all; }
+  .scenario:hover { border-color: var(--brand); background: var(--soft); }
+
+  table.items { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .items th { font-size: 11px; color: var(--muted); font-weight: 600; text-align: left; padding: 3px; }
+  .items td { padding: 3px; }
+  .items input, .items select { padding: 5px 6px; }
+
+  /* pipeline */
+  .summary { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 12px 14px; border-radius: 8px;
+             background: var(--chip); margin-bottom: 14px; font-weight: 600; }
+  .summary.ok { background: var(--ok-soft); color: var(--ok); }
+  .summary.bad { background: var(--bad-soft); color: var(--bad); }
+  .summary.warn { background: var(--warn-soft); color: var(--warn); }
+  .summary .code { font-family: ui-monospace, Consolas, monospace; font-size: 18px; }
+  .steps { list-style: none; margin: 0; padding: 0; position: relative; }
+  .step { position: relative; padding: 0 0 18px 40px; }
+  .step::before { content: ""; position: absolute; left: 13px; top: 28px; bottom: 0; width: 2px; background: var(--line); }
+  .step:last-child::before { display: none; }
+  .dot { position: absolute; left: 0; top: 0; width: 28px; height: 28px; border-radius: 50%;
+         display: grid; place-items: center; font-size: 13px; font-weight: 700;
+         background: var(--chip); color: var(--muted); border: 2px solid var(--line); }
+  .step[data-s="run"] .dot { border-color: var(--brand); color: var(--brand); animation: pulse 1s infinite; }
+  .step[data-s="ok"] .dot { background: var(--ok); border-color: var(--ok); color: var(--panel); }
+  .step[data-s="bad"] .dot { background: var(--bad); border-color: var(--bad); color: var(--panel); }
+  .step[data-s="warn"] .dot { background: var(--warn); border-color: var(--warn); color: var(--panel); }
+  .step[data-s="skip"] { opacity: .5; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 5px var(--soft); } }
+  @media (prefers-reduced-motion: reduce) { .step[data-s="run"] .dot { animation: none; } }
+  .step h3 { margin: 3px 0 2px; font-size: 14px; font-weight: 650; display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+  .step h3 .tag { font-size: 11px; font-weight: 700; padding: 1px 8px; border-radius: 99px; background: var(--chip); color: var(--muted); }
+  .step .what { color: var(--muted); font-size: 13px; }
+  .step .detail { margin-top: 8px; }
+  .tables { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+  @media (max-width: 760px) { .tables { grid-template-columns: 1fr; } }
+  .tcard { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; min-width: 0; }
+  .tcard.ok { border-color: var(--ok); }
+  .tcard.skip { opacity: .55; }
+  .tcard .tname { font-family: ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 700; }
+  .tcard .count { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 12px; margin: 6px 0 0; }
+  .kv dt { color: var(--muted); font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+  .kv dd { margin: 0; word-break: break-word; }
+  pre { background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+        overflow: auto; max-height: 300px; font-size: 12px; margin: 8px 0 0; }
+  .errlist { margin: 6px 0 0; padding-left: 18px; color: var(--bad); font-size: 13px; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 12.5px; margin-top: 6px; }
+  .history { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+  .history li { display: grid; grid-template-columns: 54px 1fr auto; gap: 8px; padding: 6px 0; border-bottom: 1px dashed var(--line); }
+  .history li:last-child { border-bottom: 0; }
+  .s-ok { color: var(--ok); font-weight: 700; } .s-bad { color: var(--bad); font-weight: 700; }
+  .placeholder { padding: 40px 16px; text-align: center; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>V2 Dispatch · Order simulator</h1>
+  <span class="muted">Create an order and watch the API store it, step by step, with the real rows it wrote.</span>
+  <span class="grow"></span>
+  <a href="/client">Full order form →</a>
+  <a href="/portal">Store portal →</a>
+  <a href="/docs">API docs →</a>
+</header>
+
+<main>
+  <div>
+    <section class="panel">
+      <h2>1 · Who is sending</h2>
+      <div class="fields">
+        <label>Vendor<select id="a_vendor"><option value="UT">UT</option><option value="GH">GH</option></select></label>
+        <label>Tables<select id="a_env"><option value="dev">dev → DataV2.dbo</option><option value="test">test → DataV2.ECOM_TEST</option></select></label>
+      </div>
+      <div class="callbox" id="callLine"></div>
+      <div class="muted" style="margin-top:6px">The vendor's API key is taken from <code>.env</code> for you, so there's nothing to type.</div>
+      <div id="otherBox" hidden style="margin-top:10px">
+        <label class="row muted" style="font-size:12.5px"><input type="checkbox" id="useOther" style="width:auto">
+          Send to the other server in <code>AZURE_ORDER_URL</code> instead</label>
+        <label class="row muted" style="font-size:12.5px;margin-top:4px"><input type="checkbox" id="a_proc" checked style="width:auto">
+          …then run usp_PROCESS_ORDER_RAW (stands in for the SQL Agent job)</label>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>2 · Pick a scenario</h2>
+      <div class="scenarios" id="scenarios"></div>
+    </section>
+
+    <section class="panel">
+      <div class="row between"><h2 style="margin:0">3 · The order</h2>
+        <label class="row muted" style="font-size:12.5px"><input type="checkbox" id="rawMode" style="width:auto"> Edit JSON</label></div>
+      <div id="formView" style="margin-top:12px">
+        <div class="fields">
+          <label>Order code<input id="f_code" maxlength="50"></label>
+          <label>Store (ST_CD)<input id="f_store" maxlength="10" value="HD24"></label>
+          <label>Customer<input id="f_name" maxlength="200" value="Test Customer"></label>
+          <label>Mobile<input id="f_mobile" maxlength="20" value="9999999999"></label>
+          <label>Payment<select id="f_pay"><option>PREPAID</option><option>COD</option><option>UPI</option></select></label>
+          <label>Order date<input id="f_date" type="date"></label>
+          <label class="wide">Ship to address<input id="f_line1" maxlength="500" value="123 Main St"></label>
+          <label>City<input id="f_city" maxlength="100" value="New Delhi"></label>
+          <label>Pincode<input id="f_pin" maxlength="10" value="110094"></label>
+        </div>
+        <table class="items" style="margin-top:12px">
+          <thead><tr><th>#</th><th>SKU</th><th>MRP</th><th>Sale</th><th>GST</th><th></th></tr></thead>
+          <tbody id="items"></tbody>
+        </table>
+        <div class="row between" style="margin-top:6px">
+          <button class="link" id="addItem">+ Add item</button>
+          <span class="muted" id="total"></span>
+        </div>
+      </div>
+      <div id="rawView" hidden style="margin-top:12px">
+        <textarea id="raw" rows="16" spellcheck="false"></textarea>
+        <div class="muted" style="margin-top:4px">Sent exactly as typed, so broken JSON can be tested too.</div>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <button class="primary" id="run" style="flex:1">▶ Run the API</button>
+        <button id="newCode" title="Use a fresh order code">New code</button>
+      </div>
+    </section>
+  </div>
+
+  <div>
+    <section class="panel" aria-live="polite">
+      <h2>What the API did</h2>
+      <div id="result"><div class="placeholder">Pick a scenario or press <b>Run the API</b>.<br>
+        Each step lights up as the order moves from the request into the tables.</div></div>
+    </section>
+    <section class="panel">
+      <h2>Runs this session</h2>
+      <ul class="history" id="history"><li class="muted" style="display:block">Nothing yet</li></ul>
+    </section>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const pad = (n) => String(n).padStart(2, "0");
+const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) n.append(k instanceof Node ? k : String(k));
+  return n;
+}
+
+// ---------- who is sending ----------
+$("a_vendor").value = store.get("v2d.sim.vendor") || "UT";
+$("a_env").value = store.get("v2d.sim.env") || "dev";
+function callLine() {
+  $("callLine").textContent = `POST http://${location.host}/ECOMM_ORDER_POST_${$("a_vendor").value}?env=${$("a_env").value}`;
+}
+$("a_vendor").addEventListener("change", () => { store.set("v2d.sim.vendor", $("a_vendor").value); callLine(); });
+$("a_env").addEventListener("change", () => { store.set("v2d.sim.env", $("a_env").value); callLine(); });
+callLine();
+let target = "local";
+$("useOther").addEventListener("change", () => (target = $("useOther").checked ? "azure" : "local"));
+fetch("/sim/local/info").then((r) => r.json()).then((i) => { $("otherBox").hidden = !i.other_server; }).catch(() => {});
+
+// ---------- order form ----------
+function stamp() {
+  const d = new Date();
+  return `${String(d.getFullYear()).slice(2)}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
+function newCode() { $("f_code").value = `SIM-${stamp()}`; syncRaw(); }
+function today() { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+$("f_date").value = today();
+
+function addItem(sku = "", mrp = 999, sale = 899, gst = "5") {
+  const tr = el("tr", {},
+    el("td", { class: "muted" }),
+    el("td", {}, el("input", { "data-k": "sku", value: sku, maxlength: 40, placeholder: "SKU" })),
+    el("td", {}, el("input", { "data-k": "mrp", type: "number", step: "0.01", value: mrp })),
+    el("td", {}, el("input", { "data-k": "sale", type: "number", step: "0.01", value: sale })),
+    el("td", {}, el("select", { "data-k": "gst" }, ["0", "5", "12", "18"].map((g) => el("option", { value: g, selected: g === gst }, g + "%")))),
+    el("td", {}, el("button", { class: "link", title: "Remove", onclick: () => { tr.remove(); renumber(); syncRaw(); } }, "✕")));
+  $("items").append(tr); renumber();
+}
+function renumber() { [...$("items").rows].forEach((r, i) => (r.cells[0].textContent = i + 1)); }
+$("addItem").addEventListener("click", () => { addItem(`SKU-${$("items").rows.length + 1}`); syncRaw(); });
+
+function buildOrder() {
+  const store_ = $("f_store").value.trim();
+  const items = [...$("items").rows].map((r, i) => {
+    const g = (k) => r.querySelector(`[data-k="${k}"]`).value;
+    const mrp = Number(g("mrp") || 0), sale = Number(g("sale") || 0), rate = Number(g("gst"));
+    const half = r2(sale * rate / 200);
+    return { ITEM_NO: pad(i + 1), ITEM_SKU: g("sku").trim(), ST_CD: store_, MRP: mrp, SALE_VALUE: sale, DISCOUNT: r2(mrp - sale),
+             CGST_RATE: String(rate / 2), SGST_RATE: String(rate / 2), IGST_RATE: "0",
+             CGST_VALUE: half, SGST_VALUE: half, IGST_VALUE: 0 };
+  });
+  const d = new Date(), name = $("f_name").value.trim(), cod = $("f_pay").value === "COD";
+  return {
+    ET_HEAD: {
+      SALES_ORDER_CODE: $("f_code").value.trim(), DISPLAY_ORDER_CODE: $("f_code").value.trim(), ST_CD: store_,
+      DISPLAY_ORDER_DATE: $("f_date").value.replaceAll("-", ""),
+      DISPLAY_ORDER_TIME: `${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`,
+      CUSTOMER_NAME: name, NOTIFICATION_MOBILE: $("f_mobile").value.trim(), CHANNEL: "WEB",
+      CASH_ON_DELIVERY: cod ? "YES" : "NO", PAYMENT_INSTRUMENT: $("f_pay").value,
+      SHIPPING_CHARGES: 0, GIFTWRAP_CHARGES: 0, COD_CHARGES: cod ? 25 : 0, PICK_FROM_STORE: store_,
+    },
+    ET_ADD: {
+      BILL_TO_NAME1: name, BILL_TO_ADDRESSLINE1: $("f_line1").value.trim(), BILL_TO_CITY: $("f_city").value.trim(),
+      BILL_TO_PINCODE: $("f_pin").value.trim(), BILL_TO_PHONE: $("f_mobile").value.trim(), BILL_TO_COUNTRY: "India",
+      SHIP_TO_NAME: name, SHIP_TO_ADDRESSLINE1: $("f_line1").value.trim(), SHIP_TO_CITY: $("f_city").value.trim(),
+      SHIP_TO_PINCODE: $("f_pin").value.trim(), SHIP_TO_PHONE: $("f_mobile").value.trim(), SHIP_TO_COUNTRY: "India",
+    },
+    ET_ITEM: items,
+  };
+}
+function syncRaw() {
+  const o = buildOrder();
+  if (!$("rawMode").checked) $("raw").value = JSON.stringify(o, null, 2);
+  const s = o.ET_ITEM.reduce((t, i) => t + i.SALE_VALUE + i.CGST_VALUE + i.SGST_VALUE, 0);
+  $("total").textContent = `${o.ET_ITEM.length} item(s) · ₹${r2(s)} incl. GST`;
+}
+$("formView").addEventListener("input", syncRaw);
+$("formView").addEventListener("change", syncRaw);
+$("rawMode").addEventListener("change", () => {
+  if ($("rawMode").checked) $("raw").value = JSON.stringify(buildOrder(), null, 2);
+  $("formView").hidden = $("rawMode").checked; $("rawView").hidden = !$("rawMode").checked;
+});
+$("newCode").addEventListener("click", newCode);
+function bodyText() { return $("rawMode").checked ? $("raw").value : JSON.stringify(buildOrder(), null, 2); }
+function setRaw(text) { $("rawMode").checked = true; $("rawMode").dispatchEvent(new Event("change")); $("raw").value = text; }
+function setForm() { if ($("rawMode").checked) { $("rawMode").checked = false; $("rawMode").dispatchEvent(new Event("change")); } }
+
+// ---------- scenarios ----------
+const SCENARIOS = [
+  { name: "New order", what: "Valid order with 2 items", expect: "201 CREATED", on: ["azure", "local"],
+    setup() { setForm(); newCode(); resetItems(); } },
+  { name: "Send it again", what: "Same order code: rows are updated, not copied", expect: "200 UPDATED", on: ["azure", "local"],
+    setup() { setForm(); syncRaw(); } },
+  { name: "Drop an item", what: "Re-send with item 2 removed", expect: "200 UPDATED, 1 item", on: ["azure", "local"],
+    setup() { setForm(); while ($("items").rows.length > 1) $("items").rows[1].remove(); syncRaw(); } },
+  { name: "Bad date", what: "DISPLAY_ORDER_DATE = 16-07-2026", expect: "422 VALIDATION_FAILED", on: ["azure", "local"],
+    setup() { setForm(); newCode(); const o = buildOrder(); o.ET_HEAD.DISPLAY_ORDER_DATE = "16-07-2026"; setRaw(JSON.stringify(o, null, 2)); } },
+  { name: "Missing SKU", what: "Item 1 has no ITEM_SKU", expect: "422 VALIDATION_FAILED", on: ["azure", "local"],
+    setup() { setForm(); newCode(); const o = buildOrder(); delete o.ET_ITEM[0].ITEM_SKU; setRaw(JSON.stringify(o, null, 2)); } },
+  { name: "Broken JSON", what: "Body cut off half-way", expect: "400 INVALID_JSON", on: ["azure", "local"],
+    setup() { setForm(); newCode(); setRaw(JSON.stringify(buildOrder(), null, 2).slice(0, 120)); } },
+  { name: "Wrong API key", what: "Call with a key that doesn't exist", expect: "401 UNAUTHORIZED", on: ["local"],
+    setup() { setForm(); newCode(); }, badKey: true },
+  { name: "Other vendor, same code", what: "Re-sends the last saved order as the other vendor", expect: "409 DUPLICATE_ORDER_CODE", on: ["azure", "local"],
+    setup() { setForm(); if (lastSaved) $("f_code").value = lastSaved; syncRaw(); }, vendor: () => ($("a_vendor").value === "UT" ? "GH" : "UT") },
+];
+function resetItems() {
+  $("items").replaceChildren();
+  addItem("100000000012345678", 999, 899, "5");
+  addItem("100000000087654321", 1499, 1299, "12");
+  syncRaw();
+}
+SCENARIOS.forEach((s) => $("scenarios").append(
+  el("button", { class: "scenario", onclick: async () => {
+      if (!s.on.includes(target)) { showMessage("bad", "This scenario only works on the local server."); return; }
+      s.setup();
+      if (target === "azure") await runAzure(s.name, s.vendor ? s.vendor() : $("a_vendor").value);
+      else await runApi(s.name, s.vendor ? s.vendor() : $("a_vendor").value, !!s.badKey);
+    } },
+    el("b", {}, s.name), el("span", {}, s.what), el("span", { class: "expect" }, "→ " + s.expect))));
+
+// ---------- pipeline ----------
+const STEPS = [
+  ["request", "Request", "POST /ECOMM_ORDER_POST_{vendor}?env= with the JSON body (same call as the curl)"],
+  ["auth", "API key", "Key must belong to this vendor and env; env picks the tables (dbo or ECOM_TEST)"],
+  ["raw", "ORDER_RAW", "The body is saved exactly as received, before any checks"],
+  ["validate", "Check & clean", "Fields checked; dates, times, numbers and COD flags cleaned"],
+  ["write", "Order tables", "ORDER_HEAD, ORDER_ITEM, ORDER_ADDRESS written in one transaction"],
+  ["mark", "ORDER_RAW status", "The raw row is marked LOADED, REJECTED or FAILED"],
+  ["reply", "Reply", "The answer the vendor gets back"],
+];
+let stepEls = {};
+const AZ_STEPS = [
+  ["request", "Request", "POST ECOMM_ORDER_POST_{vendor}?env= to your API, same JSON as the vendor sends"],
+  ["api", "Other server", "The other server answers; it only inserts the JSON into ORDER_RAW"],
+  ["raw", "ORDER_RAW", "The row your API wrote, read back from DataV2"],
+  ["proc", "usp_PROCESS_ORDER_RAW", "Checks and cleans the JSON, writes the order tables in one transaction"],
+  ["write", "Order tables", "ORDER_HEAD, ORDER_ITEM, ORDER_ADDRESS after the procedure"],
+  ["mark", "ORDER_RAW status", "The raw row is marked LOADED, REJECTED or FAILED"],
+];
+function drawPipeline(steps = STEPS) {
+  stepEls = {};
+  const ol = el("ol", { class: "steps" });
+  steps.forEach(([id, title, what], i) => {
+    const detail = el("div", { class: "detail" });
+    const tag = el("span", { class: "tag" }, "waiting");
+    const li = el("li", { class: "step", "data-s": "wait" },
+      el("div", { class: "dot" }, i + 1), el("h3", {}, title, tag), el("div", { class: "what" }, what), detail);
+    stepEls[id] = { li, detail, tag, dot: li.querySelector(".dot") };
+    ol.append(li);
+  });
+  return ol;
+}
+function setStep(id, s, tagText, ...detail) {
+  const st = stepEls[id];
+  st.li.dataset.s = s;
+  st.tag.textContent = tagText;
+  st.dot.textContent = { ok: "✓", bad: "✕", warn: "!", skip: "–" }[s] || [...st.li.parentNode.children].indexOf(st.li) + 1;
+  if (detail.length) st.detail.replaceChildren(...detail.flat().filter(Boolean));
+}
+function showMessage(kind, text) {
+  $("result").replaceChildren(el("div", { class: "summary " + kind }, text));
+}
+function kv(obj, keys) {
+  return el("dl", { class: "kv" }, keys.filter((k) => obj && obj[k] != null && obj[k] !== "")
+    .flatMap((k) => [el("dt", {}, k), el("dd", {}, String(obj[k]))]));
+}
+
+function finalStatusOf(p) { return p.raw?.PROCESS_STATUS; }
+function tableCards(head, items, address) {
+  items = items || [];
+  return [el("div", { class: "tables" },
+    el("div", { class: "tcard " + (head ? "ok" : "skip") }, el("div", { class: "tname" }, "ORDER_HEAD"), el("div", { class: "count" }, head ? "1 row" : "0 rows"),
+      head ? kv(head, ["SALES_ORDER_CODE", "VENDOR_NAME", "ORDER_STATUS", "ST_CD", "DISPLAY_ORDER_DATE", "DISPLAY_ORDER_TIME", "IS_COD", "CUSTOMER_NAME"]) : null),
+    el("div", { class: "tcard " + (items.length ? "ok" : "skip") }, el("div", { class: "tname" }, "ORDER_ITEM"), el("div", { class: "count" }, `${items.length} row${items.length === 1 ? "" : "s"}`),
+      items.map((i) => kv(i, ["ITEM_NO", "ITEM_SKU", "SALE_VALUE", "CGST_RATE", "CGST_VALUE"]))),
+    el("div", { class: "tcard " + (address ? "ok" : "skip") }, el("div", { class: "tname" }, "ORDER_ADDRESS"),
+      el("div", { class: "count" }, address ? "1 row" : "0 rows"),
+      address ? kv(address, ["SHIP_TO_NAME", "SHIP_TO_CITY", "SHIP_TO_PINCODE", "SHIP_TO_PHONE"]) : el("div", { class: "muted" }, "No ET_ADD sent"))),
+    el("details", {}, el("summary", {}, "All saved columns"), el("pre", {}, JSON.stringify({ head, items, address }, null, 2)))];
+}
+
+let running = false;
+let lastSaved = null;  // last order code that was really saved, for "Other vendor, same code"
+async function runApi(label = "Run", vendor = $("a_vendor").value, badKey = false) {
+  if (running) return;
+  const env = $("a_env").value, schema = env === "test" ? "ECOM_TEST" : "dbo";
+  running = true; document.querySelectorAll("button").forEach((b) => (b.disabled = true));
+  const text = bodyText();
+  let code; try { code = JSON.parse(text)?.ET_HEAD?.SALES_ORDER_CODE; } catch {}
+  const summary = el("div", { class: "summary" }, "Running…");
+  $("result").replaceChildren(summary, drawPipeline());
+
+  try {
+    // 1. request
+    setStep("request", "run", "sending");
+    await sleep(250);
+    setStep("request", "ok", `${(new Blob([text]).size / 1024).toFixed(1)} KB`,
+      el("details", {}, el("summary", {}, "Request body"), el("pre", {}, text)));
+
+    // 2. the real call, made by the local server with the vendor's key from .env
+    setStep("auth", "run", "checking");
+    const sr = await fetch(`/sim/local/send?vendor=${vendor}&env=${env}${badKey ? "&bad_key=1" : ""}`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: text });
+    const sent = await sr.json().catch(() => ({}));
+    if (!sr.ok) throw new Error(sent.message || `HTTP ${sr.status}`);
+    const res = { status: sent.http_status, ok: sent.http_status < 300 }, reply = sent.reply || {}, ms = sent.ms;
+    const ok = res.ok && reply.status === "SUCCESS";
+    stepEls.request.detail.prepend(el("div", { class: "muted" }, "POST " + sent.path));
+    await sleep(250);
+
+    if (res.status === 401 || res.status === 403) {
+      setStep("auth", "bad", `${res.status} ${reply.error_code || ""}`, el("div", { class: "s-bad" }, reply.message),
+        el("div", { class: "muted" }, badKey ? "The page sent a made-up key on purpose." : ""));
+      ["raw", "validate", "write", "mark"].forEach((s) => setStep(s, "skip", "not reached", el("div", { class: "muted" }, "Nothing is saved when the key is wrong.")));
+    } else {
+      setStep("auth", "ok", `${vendor} → ${schema}`, el("div", { class: "muted" },
+        `${vendor}'s ${env} key from .env. Rows go to DataV2.${schema}; VENDOR_NAME in the JSON is ignored.`));
+      await sleep(250);
+
+      // 3. raw saved (read it back)
+      setStep("raw", "run", "saving");
+      let load = null;
+      if (reply.load_id) {
+        const lr = await fetch(`/sim/local/load?env=${env}&load_id=${encodeURIComponent(reply.load_id)}`);
+        if (lr.ok) load = await lr.json();
+      }
+      await sleep(250);
+      setStep("raw", reply.load_id ? "ok" : "bad", reply.load_id ? "1 row" : "not saved",
+        load ? kv(load, ["LOAD_ID", "SALES_ORDER_CODE", "VENDOR_NAME", "RECEIVED_AT"]) : el("div", { class: "muted" }, reply.message || ""));
+
+      // 4. validation
+      setStep("validate", "run", "checking");
+      await sleep(300);
+      if (res.status === 400 || res.status === 422) {
+        setStep("validate", "bad", `${res.status} ${reply.error_code}`,
+          el("div", {}, reply.message),
+          reply.errors ? el("ul", { class: "errlist" }, reply.errors.map((e) => el("li", {}, `${e.field}: ${e.message}`))) : null);
+        setStep("write", "skip", "nothing written", el("div", { class: "muted" }, "Bad data never reaches the order tables."));
+      } else {
+        setStep("validate", "ok", "passed", el("div", { class: "muted" }, "All fields valid."));
+
+        // 5. distribution
+        setStep("write", "run", "writing");
+        let order = null;
+        if (ok) {
+          const or = await fetch(`/sim/local/order?env=${env}&code=${encodeURIComponent(reply.sales_order_code)}`);
+          if (or.ok) order = await or.json();
+        }
+        await sleep(300);
+        if (ok && order) {
+          setStep("write", "ok", reply.action, ...tableCards(order.head, order.items, order.address));
+        } else {
+          setStep("write", ok ? "warn" : "bad", ok ? reply.action : `${res.status} ${reply.error_code || "ERROR"}`,
+            el("div", { class: ok ? "muted" : "s-bad" }, ok ? "Saved, but could not read the rows back." : reply.message),
+            !ok ? el("div", { class: "muted" }, "The transaction was rolled back: no order rows changed.") : null);
+        }
+      }
+
+      // 6. raw status
+      setStep("mark", "run", "updating");
+      let after = null;
+      if (reply.load_id) {
+        const lr = await fetch(`/sim/local/load?env=${env}&load_id=${encodeURIComponent(reply.load_id)}`);
+        if (lr.ok) after = await lr.json();
+      }
+      await sleep(250);
+      const st = after?.PROCESS_STATUS;
+      setStep("mark", st === "LOADED" ? "ok" : st ? "bad" : "skip", st || "—",
+        after ? kv(after, ["PROCESS_STATUS", "ERROR_MESSAGE"]) : el("div", { class: "muted" }, "No raw row to update."));
+    }
+
+    // 7. reply
+    setStep("reply", ok ? "ok" : "bad", `HTTP ${res.status}`, el("pre", {}, JSON.stringify(reply, null, 2)));
+    summary.className = "summary " + (ok ? "ok" : res.status >= 500 ? "warn" : "bad");
+    summary.replaceChildren(el("span", { class: "code" }, res.status),
+      el("span", {}, ok ? `${reply.action} · ${reply.sales_order_code} · ${reply.items} item(s)` : `${reply.error_code || "ERROR"} · ${reply.message || ""}`),
+      el("span", { class: "muted", style: "margin-left:auto" }, `${ms} ms`));
+    if (ok) lastSaved = reply.sales_order_code;
+    addHistory(label, code, res.status, ok ? reply.action : reply.error_code, ok);
+  } catch (e) {
+    showMessage("bad", `API not reachable: ${e.message}. Is it running?`);
+    addHistory(label, code, "—", "no reply", false);
+  } finally {
+    running = false; document.querySelectorAll("button").forEach((b) => (b.disabled = false));
+  }
+}
+async function runAzure(label = "Run", vendor = $("a_vendor").value) {
+  if (running) return;
+  const env = $("a_env").value;
+  running = true; document.querySelectorAll("button").forEach((b) => (b.disabled = true));
+  const text = bodyText();
+  let code; try { code = JSON.parse(text)?.ET_HEAD?.SALES_ORDER_CODE; } catch {}
+  const summary = el("div", { class: "summary" }, "Running…");
+  $("result").replaceChildren(summary, drawPipeline(AZ_STEPS));
+  const stop = (msg) => ["proc", "write", "mark"].forEach((id) => setStep(id, "skip", "not reached", el("div", { class: "muted" }, msg)));
+  let procRes = null, finalStatus = null;
+  try {
+    setStep("request", "ok", `${(new Blob([text]).size / 1024).toFixed(1)} KB`,
+      el("div", { class: "muted" }, `POST …/ECOMM_ORDER_POST_${vendor}?env=${env}`),
+      el("details", {}, el("summary", {}, "Request body"), el("pre", {}, text)));
+    setStep("api", "run", "waiting for your API");
+    const sr = await fetch(`/sim/azure/send?vendor=${vendor}&env=${env}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: text });
+    const sent = await sr.json().catch(() => ({}));
+    if (!sr.ok) {  // the relay itself failed: URL not set, Azure unreachable, DB down
+      setStep("api", "bad", sent.error_code || `HTTP ${sr.status}`, el("div", { class: "s-bad" }, sent.message || "relay failed"));
+      setStep("raw", "skip", "not checked"); stop("Your API was not reached.");
+      summary.className = "summary bad";
+      summary.replaceChildren(el("span", { class: "code" }, sr.status), el("span", {}, `${sent.error_code || "ERROR"} · ${sent.message || ""}`));
+      addHistory(label + " (Azure)", code, sr.status, sent.error_code, false);
+      return;
+    }
+    const apiOk = sent.http_status < 300;
+    setStep("api", apiOk ? "ok" : "bad", `HTTP ${sent.http_status} · ${sent.ms} ms`,
+      el("pre", {}, typeof sent.reply === "string" ? sent.reply || "(empty reply)" : JSON.stringify(sent.reply, null, 2)));
+
+    const raw = sent.raw;
+    if (!raw) {
+      setStep("raw", apiOk ? "warn" : "skip", apiOk ? "row not found" : "no row",
+        el("div", { class: "muted" }, apiOk
+          ? `No new ORDER_RAW row for ${code || "this order"} in DataV2.${sent.schema} within 5 s. Does your API write to this database and schema, and keep the JSON in PAYLOAD?`
+          : "Your API did not save the order."));
+      stop("Nothing to process.");
+    } else {
+      setStep("raw", "ok", raw.PROCESS_STATUS, kv(raw, ["LOAD_ID", "SALES_ORDER_CODE", "VENDOR_NAME", "RECEIVED_AT", "PROCESS_STATUS"]));
+      if (!$("a_proc").checked && raw.PROCESS_STATUS === "RECEIVED") {
+        stop("Left as RECEIVED: the SQL Agent job (usp_PROCESS_PENDING_ORDERS) would pick it up.");
+      } else {
+        setStep("proc", "run", "running");
+        const pr = await fetch(`/sim/azure/process?env=${env}&load_id=${encodeURIComponent(raw.LOAD_ID)}`, { method: "POST" });
+        const p = await pr.json().catch(() => ({}));
+        if (!pr.ok) {
+          setStep("proc", "bad", p.error_code || `HTTP ${pr.status}`, el("div", { class: "s-bad" }, p.message || ""));
+          setStep("write", "skip", "not reached"); setStep("mark", "skip", "not reached");
+        } else {
+          procRes = p.result;
+          if (!p.ran_procedure) {
+            setStep("proc", "warn", "already " + raw.PROCESS_STATUS, el("div", { class: "muted" }, "The row was already processed (by your API or the job), so the procedure was not run again."));
+          } else {
+            let errs = []; try { errs = JSON.parse(procRes?.ERRORS || "[]"); } catch {}
+            const good = procRes?.STATUS === "SUCCESS";
+            setStep("proc", good ? "ok" : "bad", good ? `${procRes.HTTP_STATUS} ${procRes.ACTION}` : `${procRes?.HTTP_STATUS} ${procRes?.ERROR_CODE}`,
+              good ? el("div", { class: "muted" }, `${procRes.ITEMS} item(s) written.`) : el("div", {}, procRes?.MESSAGE || ""),
+              errs.length ? el("ul", { class: "errlist" }, errs.map((e) => el("li", {}, `${e.field}: ${e.message}`))) : null);
+          }
+          const wrote = p.ran_procedure ? procRes?.STATUS === "SUCCESS" : finalStatusOf(p) === "LOADED";
+          if (wrote) setStep("write", "ok", `${p.items.length} item(s)`, ...tableCards(p.head, p.items, p.address));
+          else if (p.head) setStep("write", "skip", "not changed", el("div", { class: "muted" },
+            `Nothing was written. These are the rows already saved for ${p.sales_order_code} (vendor ${p.head.VENDOR_NAME}), left as they were.`),
+            el("details", {}, el("summary", {}, "Existing rows"), ...tableCards(p.head, p.items, p.address)));
+          else setStep("write", "skip", "nothing written", el("div", { class: "muted" }, "Bad data never reaches the order tables."));
+          finalStatus = p.raw?.PROCESS_STATUS;
+          setStep("mark", finalStatus === "LOADED" ? "ok" : finalStatus === "RECEIVED" ? "warn" : "bad", finalStatus || "—", kv(p.raw, ["PROCESS_STATUS", "ERROR_MESSAGE"]));
+        }
+      }
+    }
+    const ok = apiOk && (finalStatus ? finalStatus === "LOADED" : !!raw);
+    if (ok && code) lastSaved = code;
+    summary.className = "summary " + (ok ? "ok" : "bad");
+    summary.replaceChildren(el("span", { class: "code" }, sent.http_status),
+      el("span", {}, `Your API · ${finalStatus ? "ORDER_RAW " + finalStatus : raw ? "saved to ORDER_RAW" : "no ORDER_RAW row"}`
+        + (procRes ? ` · procedure ${procRes.HTTP_STATUS} ${procRes.ACTION || procRes.ERROR_CODE}` : "")),
+      el("span", { class: "muted", style: "margin-left:auto" }, `${sent.ms} ms`));
+    addHistory(label + " (other server)", code, sent.http_status, finalStatus || (raw ? raw.PROCESS_STATUS : "no row"), ok);
+  } catch (e) {
+    showMessage("bad", `Not reachable: ${e.message}. Is the local API running?`);
+    addHistory(label, code, "—", "no reply", false);
+  } finally {
+    running = false; document.querySelectorAll("button").forEach((b) => (b.disabled = false));
+  }
+}
+$("run").addEventListener("click", () => (target === "azure" ? runAzure("Run") : runApi("Run")));
+
+function addHistory(label, code, status, text, ok) {
+  if ($("history").firstElementChild?.classList.contains("muted")) $("history").replaceChildren();
+  $("history").prepend(el("li", {},
+    el("span", { class: ok ? "s-ok" : "s-bad" }, status),
+    el("span", {}, el("b", {}, label), " · ", code || "(no code)", el("span", { class: "muted" }, " → " + (text || ""))),
+    el("span", { class: "muted" }, new Date().toLocaleTimeString())));
+}
+
+newCode(); resetItems();
+</script>
+</body>
+</html>

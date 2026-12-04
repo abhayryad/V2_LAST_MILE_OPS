@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>V2 Dispatch API Client</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --panel: #ffffff; --line: #e3e5e9; --text: #1b1f24; --muted: #646b75;
+    --brand: #1f5fbf; --brand-ink: #ffffff; --soft: #eef3fb;
+    --ok: #1d7a46; --ok-soft: #e6f4ec; --warn: #9a5b00; --warn-soft: #fdf3e1;
+    --bad: #b42318; --bad-soft: #fdecea; --chip: #eef0f3; --code: #f6f7f9;
+    --radius: 10px; --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111418; --panel: #1a1f25; --line: #2b323b; --text: #e7eaee; --muted: #9aa3ad;
+      --brand: #5b9cff; --brand-ink: #0b1220; --soft: #1d2a3d;
+      --ok: #5cc98a; --ok-soft: #16301f; --warn: #f0b24f; --warn-soft: #33270f;
+      --bad: #ff7b6e; --bad-soft: #3a1a17; --chip: #242b33; --code: #14181d; --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
+           padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 650; }
+  header .grow { flex: 1; }
+  header a { color: var(--brand); font-weight: 600; text-decoration: none; font-size: 13px; }
+  select, input, textarea, button { font: inherit; color: inherit; }
+  select, input, textarea { background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+                            padding: 7px 10px; min-width: 0; width: 100%; }
+  input:focus, select:focus, textarea:focus { outline: 2px solid var(--brand); outline-offset: -1px; }
+  input[readonly] { background: var(--code); color: var(--muted); }
+  .invalid { border-color: var(--bad) !important; background: var(--bad-soft) !important; }
+  textarea { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
+  button { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 8px 14px;
+           cursor: pointer; font-weight: 600; white-space: nowrap; }
+  button.primary { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
+  button.link { border: 0; background: none; color: var(--brand); padding: 4px 6px; }
+  button:disabled { opacity: .55; cursor: wait; }
+
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 16px; padding: 16px 20px;
+         max-width: 1500px; margin: 0 auto; align-items: start; }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; padding: 12px 16px; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
+           box-shadow: var(--shadow); padding: 18px 20px; min-width: 0; }
+  .side { position: sticky; top: 16px; }
+  @media (max-width: 1100px) { .side { position: static; } }
+  .section + .section { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+  .section > .head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .section h2 { margin: 0; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .section h3 { margin: 16px 0 10px; font-size: 13px; font-weight: 650; }
+  .fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 760px) { .fields { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 460px) { .fields { grid-template-columns: 1fr; } }
+  .fields label { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); min-width: 0; }
+  .fields label .key { font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; opacity: .8; }
+  .fields .wide { grid-column: span 2; }
+  @media (max-width: 460px) { .fields .wide { grid-column: auto; } }
+  .req::after { content: " *"; color: var(--bad); }
+  .check { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); }
+  .check input { width: auto; }
+  .scroll { overflow-x: auto; }
+  table.items { border-collapse: collapse; min-width: 1150px; width: 100%; font-variant-numeric: tabular-nums; }
+  .items th { font-size: 11px; color: var(--muted); font-weight: 600; text-align: left; padding: 4px; white-space: nowrap; }
+  .items td { padding: 3px; }
+  .items td input, .items td select { padding: 5px 6px; }
+  .items .sku { min-width: 150px; }
+  .buttons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; align-items: center; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .note { margin-top: 10px; font-size: 13px; padding: 9px 11px; border-radius: 8px; }
+  .note.ok { background: var(--ok-soft); color: var(--ok); }
+  .note.bad { background: var(--bad-soft); color: var(--bad); }
+  .note.warn { background: var(--warn-soft); color: var(--warn); }
+  .note ul { margin: 6px 0 0; padding-left: 18px; }
+  pre { background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
+        overflow: auto; max-height: 340px; font-size: 12px; margin: 8px 0 0; white-space: pre; }
+  .tabs { display: inline-flex; gap: 4px; background: var(--chip); padding: 3px; border-radius: 99px; }
+  .tabs button { border: 0; border-radius: 99px; padding: 5px 12px; background: transparent; font-size: 13px; }
+  .tabs button[aria-pressed="true"] { background: var(--panel); box-shadow: var(--shadow); }
+  .status { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .history { list-style: none; padding: 0; margin: 8px 0 0; font-size: 13px; }
+  .history li { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px dashed var(--line); }
+  .history li:last-child { border-bottom: 0; }
+  .s-ok { color: var(--ok); } .s-bad { color: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1>V2 Dispatch · API client</h1>
+  <span class="muted">Fill the order, send it to <code>POST /ECOMM_ORDER_POST_{vendor}</code> exactly like UT / GH do.</span>
+  <span class="grow"></span>
+  <a href="/portal">Store portal →</a>
+  <a href="/docs">API docs →</a>
+</header>
+
+<main>
+  <div class="panel">
+    <div class="section">
+      <div class="head"><h2>Connection</h2><span class="muted">The key is kept in this browser only.</span></div>
+      <div class="fields">
+        <label>API base URL<input id="base" placeholder="same server"></label>
+        <label>Vendor<select id="vendor"><option>UT</option><option>GH</option></select></label>
+        <label>Environment<select id="env"><option value="dev">dev (DataV2.dbo)</option><option value="test">test (DataV2.ECOM_TEST)</option></select></label>
+        <label>X-API-Key<input id="apikey" type="password" autocomplete="off" placeholder="vendor key for this env"></label>
+      </div>
+      <div class="buttons">
+        <label class="check"><input type="checkbox" id="showKey"> Show key</label>
+        <span class="grow"></span>
+        <button id="sample">Load sample order</button>
+        <button id="newCode">New order code</button>
+        <button id="clear">Clear all</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="head"><h2>Order header · ET_HEAD</h2></div>
+      <div class="fields" id="head"></div>
+    </div>
+
+    <div class="section">
+      <div class="head">
+        <h2>Address · ET_ADD</h2>
+        <label class="check"><input type="checkbox" id="noAddr"> Send without ET_ADD</label>
+      </div>
+      <div id="addrBox">
+        <h3>Bill to</h3>
+        <div class="fields" id="bill"></div>
+        <h3 style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">Ship to
+          <label class="check" style="font-weight:400"><input type="checkbox" id="sameAddr" checked> Same as bill to</label></h3>
+        <div class="fields" id="ship"></div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="head">
+        <h2>Items · ET_ITEM</h2>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center">
+          <label class="check"><input type="checkbox" id="autoGst" checked> Work out discount &amp; GST</label>
+          <select id="gstType" style="width:auto">
+            <option value="INTRA">Same state: CGST + SGST</option>
+            <option value="INTER">Other state: IGST</option>
+          </select>
+        </div>
+      </div>
+      <div class="scroll">
+        <table class="items">
+          <thead><tr>
+            <th>ITEM_NO</th><th>ITEM_SKU *</th><th>ST_CD</th><th>MRP</th><th>SALE_VALUE</th><th>DISCOUNT</th>
+            <th>SHIP. CHG</th><th>GST %</th><th>CGST_RATE</th><th>SGST_RATE</th><th>IGST_RATE</th>
+            <th>CGST_VALUE</th><th>SGST_VALUE</th><th>IGST_VALUE</th><th></th>
+          </tr></thead>
+          <tbody id="items"></tbody>
+        </table>
+      </div>
+      <div class="buttons"><button id="addItem">+ Add item</button><span class="muted" id="totals"></span></div>
+    </div>
+  </div>
+
+  <div class="side">
+    <div class="panel">
+      <div class="head" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <strong id="target" style="font-size:13px;word-break:break-all"></strong>
+      </div>
+      <div class="buttons" style="margin-top:10px">
+        <button class="primary" id="send" style="flex:1">Send order</button>
+      </div>
+      <div id="result"></div>
+
+      <div class="buttons" style="margin-top:16px">
+        <div class="tabs" role="group" aria-label="Show">
+          <button aria-pressed="true" data-v="json">Request JSON</button>
+          <button aria-pressed="false" data-v="curl">curl</button>
+          <button aria-pressed="false" data-v="edit">Edit JSON</button>
+        </div>
+      </div>
+      <pre id="jsonView"></pre>
+      <pre id="curlView" hidden></pre>
+      <div id="editView" hidden>
+        <textarea id="rawJson" rows="18" spellcheck="false"></textarea>
+        <div class="muted" style="margin-top:6px">While this tab is open, <b>Send order</b> sends this text exactly (use it to test broken JSON too).</div>
+      </div>
+
+      <div style="margin-top:16px">
+        <div class="muted">Sent this session</div>
+        <ul class="history" id="history"><li class="muted">Nothing yet</li></ul>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+const pad = (n) => String(n).padStart(2, "0");
+const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+
+// ---------- field definitions (key, label, type, extra) ----------
+const HEAD = [
+  ["SALES_ORDER_CODE", "Sales order code", "text", { req: 1, max: 50 }],
+  ["DISPLAY_ORDER_CODE", "Display order code", "text", { max: 50 }],
+  ["ST_CD", "Store code", "text", { max: 10 }],
+  ["PICK_FROM_STORE", "Pick from store", "text", { max: 10 }],
+  ["DISPLAY_ORDER_DATE", "Order date", "date"],
+  ["DISPLAY_ORDER_TIME", "Order time", "time"],
+  ["CHANNEL", "Channel", "text", { max: 20 }],
+  ["PAYMENT_INSTRUMENT", "Payment", "select", { opts: ["", "PREPAID", "COD", "UPI"] }],
+  ["CUSTOMER_CODE", "Customer code", "text", { max: 50 }],
+  ["CUSTOMER_NAME", "Customer name", "text", { max: 200 }],
+  ["CUSTOMER_GST_NO", "Customer GST no", "text", { max: 15 }],
+  ["CASH_ON_DELIVERY", "Cash on delivery", "select", { opts: ["", "YES", "NO", "X"] }],
+  ["NOTIFICATION_MOBILE", "Mobile", "tel", { max: 20 }],
+  ["NOTIFICATION_EMAIL", "Email", "email", { max: 200 }],
+  ["SHIPPING_CHARGES", "Shipping charges", "money"],
+  ["GIFTWRAP_CHARGES", "Gift wrap charges", "money"],
+  ["COD_CHARGES", "COD charges", "money"],
+  ["PREIMIMIM_DELIVERY", "Premium delivery", "select", { opts: ["", "YES", "NO", "X"] }],
+];
+const ADDR = (p) => [
+  [`${p}_${p === "BILL_TO" ? "NAME1" : "NAME"}`, "Name", "text", { max: 200 }],
+  [`${p}_${p === "BILL_TO" ? "NAME2" : "NAME1"}`, "Name 2", "text", { max: 200 }],
+  [`${p}_PHONE`, "Phone", "tel", { max: 20 }],
+  [`${p}_EMAIL`, "Email", "email", { max: 200 }],
+  [`${p}_ADDRESSLINE1`, "Address line 1", "text", { max: 500, wide: 1 }],
+  [`${p}_ADDRESSLINE2`, "Address line 2", "text", { max: 500, wide: 1 }],
+  [`${p}_CITY`, "City", "text", { max: 100 }],
+  [`${p}_STATE`, "State", "text", { max: 100 }],
+  [`${p}_PINCODE`, "Pincode", "text", { max: 10 }],
+  [`${p}_COUNTRY`, "Country", "text", { max: 50 }],
+  [`${p}_LATITUDE`, "Latitude", "coord"],
+  [`${p}_LONGITUDE`, "Longitude", "coord"],
+];
+const ITEM_KEYS = ["ITEM_NO", "ITEM_SKU", "ST_CD", "MRP", "SALE_VALUE", "DISCOUNT", "SHIPPING_CHARGES",
+                   "GST", "CGST_RATE", "SGST_RATE", "IGST_RATE", "CGST_VALUE", "SGST_VALUE", "IGST_VALUE"];
+const AUTO = ["DISCOUNT", "CGST_RATE", "SGST_RATE", "IGST_RATE", "CGST_VALUE", "SGST_VALUE", "IGST_VALUE"];
+const NUMERIC = new Set(["MRP", "SALE_VALUE", "DISCOUNT", "SHIPPING_CHARGES", "CGST_VALUE", "SGST_VALUE", "IGST_VALUE",
+  "GIFTWRAP_CHARGES", "COD_CHARGES"]);
+
+const inputs = {};   // "ET_HEAD.X" / "ET_ADD.X" -> element
+
+function makeInput(type, extra = {}) {
+  let e;
+  if (type === "select") {
+    e = document.createElement("select");
+    extra.opts.forEach((o) => e.append(new Option(o || "(blank)", o)));
+  } else {
+    e = document.createElement("input");
+    e.type = { money: "number", coord: "text", tel: "text" }[type] || type;
+    if (type === "money") { e.step = "0.01"; e.min = "0"; }
+    if (type === "coord") e.inputMode = "decimal";
+    if (type === "tel") e.inputMode = "tel";
+    if (type === "time") e.step = "1";
+    if (extra.max) e.maxLength = extra.max;
+  }
+  e.dataset.type = type;
+  return e;
+}
+
+function buildFields(boxId, block, defs) {
+  const box = $(boxId);
+  defs.forEach(([key, label, type, extra = {}]) => {
+    const e = makeInput(type, extra);
+    const l = document.createElement("label");
+    if (extra.wide) l.className = "wide";
+    const t = document.createElement("span");
+    t.textContent = label; if (extra.req) t.className = "req";
+    const k = document.createElement("span"); k.className = "key"; k.textContent = key;
+    l.append(t, k, e);
+    box.append(l);
+    inputs[`${block}.${key}`] = e;
+  });
+}
+buildFields("head", "ET_HEAD", HEAD);
+buildFields("bill", "ET_ADD", ADDR("BILL_TO"));
+buildFields("ship", "ET_ADD", ADDR("SHIP_TO"));
+
+// ---------- value conversion ----------
+function fieldValue(e) {
+  const v = e.value.trim();
+  if (v === "") return undefined;
+  switch (e.dataset.type) {
+    case "date": return v.replaceAll("-", "");                              // 2026-07-16 -> 20260716
+    case "time": return (v.length === 5 ? v + ":00" : v).replaceAll(":", ""); // 14:30 -> 143000
+    case "money": return Number(v);
+    default: return v;
+  }
+}
+function setField(e, v) {
+  if (v === undefined || v === null) { e.value = ""; return; }
+  let s = String(v);
+  if (e.dataset.type === "date" && /^\d{8}$/.test(s)) s = `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6)}`;
+  if (e.dataset.type === "time" && /^\d{5,6}$/.test(s)) { s = s.padStart(6, "0"); s = `${s.slice(0, 2)}:${s.slice(2, 4)}:${s.slice(4)}`; }
+  e.value = s;
+}
+
+// ---------- ship-to = bill-to ----------
+const SHIP_MAP = { SHIP_TO_NAME: "BILL_TO_NAME1", SHIP_TO_NAME1: "BILL_TO_NAME2" };
+function shipSource(k) { return SHIP_MAP[k] || k.replace("SHIP_TO_", "BILL_TO_"); }
+function syncShip() {
+  const same = $("sameAddr").checked;
+  ADDR("SHIP_TO").forEach(([k]) => {
+    const e = inputs[`ET_ADD.${k}`];
+    e.readOnly = same;
+    if (same) e.value = inputs[`ET_ADD.${shipSource(k)}`].value;
+  });
+}
+$("sameAddr").addEventListener("change", () => { syncShip(); refresh(); });
+$("noAddr").addEventListener("change", () => { $("addrBox").hidden = $("noAddr").checked; refresh(); });
+
+// ---------- items ----------
+function addItem(it = {}) {
+  const tr = document.createElement("tr");
+  ITEM_KEYS.forEach((k) => {
+    const td = document.createElement("td");
+    let e;
+    if (k === "GST") {
+      e = document.createElement("select");
+      ["0", "5", "12", "18", "28"].forEach((r) => e.append(new Option(r + "%", r)));
+      e.value = it.GST ?? "5";
+    } else {
+      e = document.createElement("input");
+      if (NUMERIC.has(k) || k.endsWith("_RATE")) { e.type = "number"; e.step = "0.01"; }
+      if (k === "ITEM_SKU") { e.className = "sku"; e.maxLength = 40; }
+      if (k === "ST_CD") e.maxLength = 10;
+      setField(e, it[k]);
+    }
+    e.dataset.k = k;
+    td.append(e); tr.append(td);
+  });
+  const td = document.createElement("td");
+  const rm = document.createElement("button");
+  rm.className = "link"; rm.textContent = "✕"; rm.title = "Remove line";
+  rm.onclick = () => { tr.remove(); renumber(); refresh(); };
+  td.append(rm); tr.append(td);
+  $("items").append(tr);
+  renumber(); applyAuto(); refresh();
+}
+function renumber() {
+  [...$("items").rows].forEach((r, i) => {
+    const no = r.querySelector('[data-k="ITEM_NO"]');
+    if (!no.dataset.touched) no.value = pad(i + 1);
+  });
+}
+function applyAuto() {
+  const auto = $("autoGst").checked, intra = $("gstType").value === "INTRA";
+  [...$("items").rows].forEach((r) => {
+    const g = (k) => r.querySelector(`[data-k="${k}"]`);
+    AUTO.forEach((k) => (g(k).readOnly = auto));
+    g("GST").disabled = !auto;
+    if (!auto) return;
+    const mrp = Number(g("MRP").value || 0), sale = Number(g("SALE_VALUE").value || 0), rate = Number(g("GST").value);
+    const tax = r2(sale * rate / 100), half = r2(tax / 2);
+    g("DISCOUNT").value = r2(mrp - sale);
+    g("CGST_RATE").value = intra ? rate / 2 : 0;
+    g("SGST_RATE").value = intra ? rate / 2 : 0;
+    g("IGST_RATE").value = intra ? 0 : rate;
+    g("CGST_VALUE").value = intra ? half : 0;
+    g("SGST_VALUE").value = intra ? half : 0;
+    g("IGST_VALUE").value = intra ? 0 : tax;
+  });
+}
+function readItems() {
+  return [...$("items").rows].map((r) => {
+    const o = {};
+    ITEM_KEYS.filter((k) => k !== "GST").forEach((k) => {
+      const v = r.querySelector(`[data-k="${k}"]`).value.trim();
+      if (v === "") return;
+      o[k] = NUMERIC.has(k) ? Number(v) : v;   // rates go as text, like the vendors send them
+    });
+    return o;
+  });
+}
+$("items").addEventListener("input", (ev) => {
+  if (ev.target.dataset.k === "ITEM_NO") ev.target.dataset.touched = "1";
+  applyAuto(); refresh();
+});
+$("autoGst").addEventListener("change", () => { applyAuto(); refresh(); });
+$("gstType").addEventListener("change", () => { applyAuto(); refresh(); });
+$("addItem").addEventListener("click", () => addItem({ ST_CD: inputs["ET_HEAD.ST_CD"].value, MRP: 999, SALE_VALUE: 899 }));
+
+// ---------- build request ----------
+function buildBody() {
+  const head = {}, add = {};
+  HEAD.forEach(([k]) => { const v = fieldValue(inputs[`ET_HEAD.${k}`]); if (v !== undefined) head[k] = v; });
+  [...ADDR("BILL_TO"), ...ADDR("SHIP_TO")].forEach(([k]) => {
+    const v = fieldValue(inputs[`ET_ADD.${k}`]); if (v !== undefined) add[k] = v;
+  });
+  const body = { ET_HEAD: head };
+  if (!$("noAddr").checked) body.ET_ADD = add;
+  body.ET_ITEM = readItems();
+  return body;
+}
+function baseUrl() { return ($("base").value.trim() || location.origin).replace(/\/+$/, ""); }
+function targetUrl() { return `${baseUrl()}/ECOMM_ORDER_POST_${$("vendor").value}?env=${$("env").value}`; }
+let view = "json";
+function bodyText() { return view === "edit" ? $("rawJson").value : JSON.stringify(buildBody(), null, 2); }
+
+function refresh() {
+  if ($("sameAddr").checked) syncShip();
+  const body = buildBody();
+  const text = JSON.stringify(body, null, 2);
+  $("jsonView").textContent = text;
+  $("target").textContent = "POST " + targetUrl();
+  const key = $("apikey").value ? "<your key>" : "<missing>";
+  $("curlView").textContent =
+    `curl.exe -X POST "${targetUrl()}" ^\n  -H "Content-Type: application/json" ^\n  -H "X-API-Key: ${key}" ^\n  --data-raw "${JSON.stringify(body).replaceAll('"', '\\"')}"`;
+  const s = body.ET_ITEM.reduce((t, i) => t + (i.SALE_VALUE || 0), 0);
+  const g = body.ET_ITEM.reduce((t, i) => t + (i.CGST_VALUE || 0) + (i.SGST_VALUE || 0) + (i.IGST_VALUE || 0), 0);
+  const c = (body.ET_HEAD.SHIPPING_CHARGES || 0) + (body.ET_HEAD.GIFTWRAP_CHARGES || 0) + (body.ET_HEAD.COD_CHARGES || 0);
+  $("totals").textContent = `${body.ET_ITEM.length} item(s) · sale ₹${r2(s)} + GST ₹${r2(g)}${c ? " + charges ₹" + r2(c) : ""} = ₹${r2(s + g + c)}`;
+}
+document.querySelector("main").addEventListener("input", (ev) => {
+  if (ev.target.id === "rawJson") return;
+  if (ev.target.closest("#items")) return;
+  refresh();
+});
+document.querySelector("main").addEventListener("change", (ev) => { if (ev.target.id !== "rawJson") refresh(); });
+
+document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => {
+  view = b.dataset.v;
+  document.querySelectorAll(".tabs button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  $("jsonView").hidden = view !== "json"; $("curlView").hidden = view !== "curl"; $("editView").hidden = view !== "edit";
+  if (view === "edit") $("rawJson").value = JSON.stringify(buildBody(), null, 2);
+}));
+
+// ---------- connection settings ----------
+function keyName() { return `v2d.key.${$("vendor").value}.${$("env").value}`; }
+$("apikey").value = store.get(keyName()) || "";
+$("base").value = store.get("v2d.base") || "";
+$("apikey").addEventListener("input", () => store.set(keyName(), $("apikey").value));
+$("base").addEventListener("input", () => store.set("v2d.base", $("base").value));
+["vendor", "env"].forEach((id) => $(id).addEventListener("change", () => { $("apikey").value = store.get(keyName()) || ""; refresh(); }));
+$("showKey").addEventListener("change", () => ($("apikey").type = $("showKey").checked ? "text" : "password"));
+
+// ---------- sample / new code / clear ----------
+function stamp() {
+  const d = new Date();
+  return `${String(d.getFullYear()).slice(2)}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
+function loadSample() {
+  const d = new Date(), s = stamp();
+  const h = {
+    SALES_ORDER_CODE: `TEST-${s}`, DISPLAY_ORDER_CODE: `DO-${s}`, ST_CD: "HD24", PICK_FROM_STORE: "HD24",
+    DISPLAY_ORDER_DATE: `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`,
+    DISPLAY_ORDER_TIME: `${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`,
+    CHANNEL: "WEB", PAYMENT_INSTRUMENT: "PREPAID", CASH_ON_DELIVERY: "NO",
+    CUSTOMER_CODE: "CUST001", CUSTOMER_NAME: "Test Customer", NOTIFICATION_MOBILE: "9999999999",
+    NOTIFICATION_EMAIL: "cust@example.com", SHIPPING_CHARGES: 0, GIFTWRAP_CHARGES: 0, COD_CHARGES: 0,
+  };
+  HEAD.forEach(([k]) => setField(inputs[`ET_HEAD.${k}`], h[k]));
+  const a = {
+    BILL_TO_NAME1: "Test Customer", BILL_TO_PHONE: "9999999999", BILL_TO_EMAIL: "cust@example.com",
+    BILL_TO_ADDRESSLINE1: "123 Main St", BILL_TO_CITY: "New Delhi", BILL_TO_STATE: "Delhi",
+    BILL_TO_PINCODE: "110094", BILL_TO_COUNTRY: "India",
+  };
+  [...ADDR("BILL_TO"), ...ADDR("SHIP_TO")].forEach(([k]) => setField(inputs[`ET_ADD.${k}`], a[k]));
+  $("sameAddr").checked = true; $("noAddr").checked = false; $("addrBox").hidden = false;
+  $("items").replaceChildren();
+  addItem({ ITEM_SKU: "100000000012345678", ST_CD: "HD24", MRP: 999, SALE_VALUE: 899, SHIPPING_CHARGES: 0, GST: "5" });
+  clearMarks(); $("result").replaceChildren(); refresh();
+}
+$("sample").addEventListener("click", loadSample);
+$("newCode").addEventListener("click", () => {
+  const s = stamp();
+  inputs["ET_HEAD.SALES_ORDER_CODE"].value = `TEST-${s}`;
+  inputs["ET_HEAD.DISPLAY_ORDER_CODE"].value = `DO-${s}`;
+  refresh();
+});
+$("clear").addEventListener("click", () => {
+  Object.values(inputs).forEach((e) => (e.value = ""));
+  $("items").replaceChildren(); addItem({});
+  clearMarks(); $("result").replaceChildren(); refresh();
+});
+
+// ---------- send ----------
+function clearMarks() { document.querySelectorAll(".invalid").forEach((e) => e.classList.remove("invalid")); }
+function markField(path) {
+  // "ET_HEAD.DISPLAY_ORDER_DATE" or "ET_ITEM[0].MRP"
+  const m = /^ET_ITEM\[(\d+)\]\.(\w+)/.exec(path);
+  if (m) {
+    const row = $("items").rows[Number(m[1])];
+    const e = row && row.querySelector(`[data-k="${m[2]}"]`);
+    if (e) e.classList.add("invalid");
+    return;
+  }
+  const e = inputs[path];
+  if (e) e.classList.add("invalid");
+}
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  Object.entries(attrs).forEach(([k, v]) => (k === "class" ? (e.className = v) : e.setAttribute(k, v)));
+  kids.flat().forEach((k) => k != null && e.append(k));
+  return e;
+}
+function addHistory(code, status, text, ok) {
+  if ($("history").firstElementChild?.classList.contains("muted")) $("history").replaceChildren();
+  const t = new Date().toLocaleTimeString();
+  $("history").prepend(el("li", {}, el("span", {}, code || "(no code)"),
+    el("span", { class: "status " + (ok ? "s-ok" : "s-bad") }, `${status} ${text}`), el("span", { class: "muted" }, t)));
+}
+
+$("send").addEventListener("click", async () => {
+  const btn = $("send"); btn.disabled = true; clearMarks();
+  $("result").replaceChildren(el("div", { class: "note warn" }, "Sending…"));
+  const text = bodyText();
+  const headers = { "Content-Type": "application/json" };
+  if ($("apikey").value) headers["X-API-Key"] = $("apikey").value;
+  let code; try { code = JSON.parse(text)?.ET_HEAD?.SALES_ORDER_CODE; } catch {}
+  try {
+    const res = await fetch(targetUrl(), { method: "POST", headers, body: text });
+    const raw = await res.text();
+    let body; try { body = JSON.parse(raw); } catch { body = { _text: raw }; }
+    const ok = res.ok && body.status === "SUCCESS";
+    (body.errors || []).forEach((x) => markField(x.field));
+    $("result").replaceChildren(...[
+      el("div", { class: "note " + (ok ? "ok" : "bad") },
+        ok ? `HTTP ${res.status} · ${body.action === "CREATED" ? "Order created" : "Order updated"}: ${body.sales_order_code} (${body.items} item${body.items == 1 ? "" : "s"})`
+           : `HTTP ${res.status} · ${body.error_code || "ERROR"}: ${body.message || body.detail || ""}`,
+        body.errors ? el("ul", {}, body.errors.map((x) => el("li", {}, `${x.field}: ${x.message}`))) : null),
+      ok ? el("div", { class: "muted", style: "margin-top:6px" }, "Saved in ORDER_RAW, ORDER_HEAD, ORDER_ITEM, ORDER_ADDRESS. ",
+             el("a", { href: "/portal" }, "Open in store portal")) : null,
+      el("details", { open: "" }, el("summary", { class: "muted" }, "API reply"), el("pre", {}, JSON.stringify(body, null, 2))),
+    ].filter(Boolean));
+    addHistory(code, res.status, ok ? body.action : (body.error_code || ""), ok);
+  } catch (err) {
+    $("result").replaceChildren(el("div", { class: "note bad" },
+      `Could not reach the API: ${err.message}. Is it running at ${baseUrl()}?`));
+    addHistory(code, "—", "no reply", false);
+  } finally { btn.disabled = false; }
+});
+
+loadSample();
+</script>
+</body>
+</html>
