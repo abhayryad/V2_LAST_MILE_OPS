@@ -42,6 +42,25 @@ app = FastAPI(
 )
 
 
+# The order body schema is added by hand (the endpoint reads the raw body).
+# Its nested models must live in components/schemas so the $refs resolve
+# from the root of the OpenAPI document, not in a local $defs.
+_ORDER_SCHEMA = VendorOrder.model_json_schema(ref_template="#/components/schemas/{model}")
+_ORDER_DEFS = _ORDER_SCHEMA.pop("$defs", {})
+_base_openapi = app.openapi
+
+
+def _openapi():
+    if app.openapi_schema is None:
+        schemas = _base_openapi().setdefault("components", {}).setdefault("schemas", {})
+        for name, schema in _ORDER_DEFS.items():
+            schemas.setdefault(name, schema)
+    return app.openapi_schema
+
+
+app.openapi = _openapi
+
+
 class ApiError(Exception):
     def __init__(self, http_status: int, code: str, message: str, **extra):
         self.http_status, self.code, self.message, self.extra = http_status, code, message, extra
@@ -181,7 +200,7 @@ async def health_db(repo: OrderRepository = Depends(get_repo)):
     openapi_extra={
         "requestBody": {
             "required": True,
-            "content": {"application/json": {"schema": VendorOrder.model_json_schema()}},
+            "content": {"application/json": {"schema": _ORDER_SCHEMA}},
         }
     },
 )
