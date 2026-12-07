@@ -3,3 +3,8 @@
 *.pem
 __pycache__/
 .venv/
+# MPOS: slip exports and Snowflake fallback logs; phone simulator state
+output/
+sim_phones.json
+.env.*
+!.env.example

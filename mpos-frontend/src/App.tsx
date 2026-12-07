@@ -10,9 +10,10 @@ import { HeadCashier } from "./pages/reports/HeadCashier";
 import { Admin } from "./pages/Admin";
 import { StoreDevices } from "./pages/devices/StoreDevices";
 import { MposControl } from "./pages/devices/MposControl";
+import { Ecom } from "./pages/Ecom";
 import { ChangePassword, Login } from "./pages/Login";
 
-const ROUTES = ["/downloads", "/reports/electronic-general", "/reports/sale-by-hour", "/reports/daily-sales-summary", "/reports/head-cashier", "/devices", "/devices/control", "/admin"] as const;
+const ROUTES = ["/downloads", "/reports/electronic-general", "/reports/sale-by-hour", "/reports/daily-sales-summary", "/reports/head-cashier", "/devices", "/devices/control", "/ecom", "/admin"] as const;
 type Route = (typeof ROUTES)[number];
 
 /** Tabs and the role that opens each (null = admin only). Mirrors backend/mpos/auth/roles.py.
@@ -41,6 +42,7 @@ const NAV: (NavItem<Route> & { role: string | null })[] = [
       { route: "/devices/control", label: "mPOS Control" }, // HO only, see Shell
     ],
   },
+  { route: "/ecom", label: "E-com Orders", icon: "⛟", role: "ECOM" },
   { route: "/admin", label: "Admin", icon: "⚙", role: null },
 ];
 
@@ -148,6 +150,7 @@ function Shell({ me, onLogout, onChangePassword }: { me: Me; onLogout: () => voi
           {route === "/reports/head-cashier" && routes.includes(route) && <HeadCashier meta={meta} />}
           {route === "/devices" && routes.includes(route) && <StoreDevices />}
           {route === "/devices/control" && routes.includes(route) && <MposControl />}
+          {route === "/ecom" && routes.includes(route) && <Ecom me={me} />}
           {route === "/admin" && me.is_admin && <Admin me={me} />}
         </div>
       </main>

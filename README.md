@@ -1,7 +1,29 @@
-# V2 Dispatch API
+# V2 Dispatch API + MPOS portal
 
-Receives e-commerce orders from the portal vendors (UT, GH) and saves them
-in SQL Server (`192.168.151.28`, database `DataV2`, default schema `dbo`). Phase 1: order intake only.
+One server (`app.main`, port 8010) for two things:
+
+- **V2 Dispatch** – receives e-commerce orders from the portal vendors (UT, GH) and saves them
+  in SQL Server (`192.168.151.28`, database `DataV2`, default schema `dbo`).
+- **MPOS portal** at `http://localhost:8010/` – the MPOS Collection app (brought in from
+  `abhayryad/MPOS-Collection`): Sale Posting Download, Reports, mPOS Devices, Admin, and the
+  **E-com Orders** tab, where stores accept, bill in MPOS and deliver the vendor orders above.
+  Backend in `mpos/`, React frontend in `mpos-frontend/`.
+
+## One portal
+
+| Path | What |
+|---|---|
+| `/` | MPOS portal (built React app from `mpos-frontend/dist`); login required |
+| `/api/auth`, `/api/admin`, `/api/meta`, `/api/data`, `/api/slip*`, `/api/reports`, `/api/devices`, `/api/device` | MPOS APIs (`mpos/api/`) |
+| `/portal/api/*` | Store actions on e-com orders – used by the portal's E-com tab and the old `/portal` page |
+| `/ECOMM_ORDER_POST_{vendor}`, `/api/v1/*` | Vendor order intake and REST API (API key) |
+| `/portal`, `/client`, `/simulator`, `/docs` | Older test pages and the API docs |
+
+Roles (Admin → User Management): `SALE_POSTING`, `REPORTS`, `DEVICES`, `ECOM` (E-com Orders).
+Admins see every tab. Users and login history live in Snowflake (`V2RETAIL.BRONZE.MPOS_USERS`,
+`MPOS_AUTH_HISTORY`), so MPOS login needs the `SNOWFLAKE_*` settings plus `MPOS_SECRET_KEY` and
+`MPOS_ADMIN_PASSWORD` in `.env`. The MPOS sale tables are read with `SQL28_USER`/`SQL28_PWD`,
+or with the Windows login when `SQL28_PWD` is empty (same as the V2 Dispatch side).
 
 ## Endpoint
 
@@ -119,9 +141,19 @@ AZURE_API_KEY=
 
 ```powershell
 pip install -r requirements.txt
-copy .env.example .env      # then set vendor keys (Windows login is used for SQL Server)
+copy .env.example .env      # then set vendor keys, Snowflake and MPOS_* (Windows login is used for SQL Server)
+npm --prefix mpos-frontend install
+npm --prefix mpos-frontend run build     # again after every frontend change (served at once, no restart)
 python -m uvicorn app.main:app --port 8010
 ```
+Open `http://localhost:8010/` and sign in as `admin` with `MPOS_ADMIN_PASSWORD`.
+
+Frontend work with hot reload: start the server above, then `npm --prefix mpos-frontend run dev`
+(http://localhost:5173; it sends `/api` and `/portal` to :8010). Without any database: `npm --prefix mpos-frontend run dev:mock`
+(http://localhost:5174, sample data, any username/password).
+
+MPOS command line (slip export, DB check): `python -m mpos export-slips --date 2026-09-28`,
+`python -m mpos check-db`. Files go to `output/`.
 
 Share the simulator with others on the office network (`SIM_SHARE_LAN=yes` in `.env`):
 ```powershell
@@ -143,7 +175,8 @@ sqlcmd -S 192.168.151.28 -E -C -d DataV2 -i sql\sqlserver_01_create_tables.sql
 ```
 
 
-No database needed (uses an in-memory stand-in):
+No database needed (uses an in-memory stand-in). Runs the V2 Dispatch tests and the MPOS tests
+(`tests/mpos/`) together:
 ```powershell
 python -m unittest discover -s tests -t .
 ```
@@ -162,4 +195,9 @@ python -m unittest discover -s tests -t .
 | `app/repository.py` | All order SQL (raw insert, MERGE in one transaction) |
 | `app/db.py` | SQL Server login (pyodbc) and connection reuse |
 | `app/config.py` | Settings from `.env` |
+| `mpos/` | MPOS Collection backend: login and users (Snowflake), slips, reports, mPOS devices |
+| `mpos-frontend/` | The portal (React + Vite); `src/pages/Ecom.tsx` is the E-com Orders tab |
+| `sql/snowflake/`, `sql/views/` | MPOS: Snowflake user/device tables, Electronic Journal view |
+| `tools/mpos/` | MPOS: fake phone portal and phone simulator for the mPOS device APIs |
+| `tests/mpos/` | MPOS tests |
 | `tests/test_orders.py` | 27 tests |

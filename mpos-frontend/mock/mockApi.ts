@@ -21,7 +21,7 @@ const STORES = [
 ];
 const MOP = ["CASH", "CARD", "PUPI", "CN"];
 const KINDS = { M: "Mode of payment", S: "Sale", R: "Return", C: "Cancel" };
-const ROLE_NAMES = { SALE_POSTING: "Sale Posting Download", REPORTS: "Reports", DEVICES: "mPOS Devices" };
+const ROLE_NAMES = { SALE_POSTING: "Sale Posting Download", REPORTS: "Reports", DEVICES: "mPOS Devices", ECOM: "E-com Orders" };
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const TODAY = iso(new Date());
@@ -48,7 +48,7 @@ const pickStores = (store: string) => (store ? STORES.filter((s) => s.code === s
 const now = () => new Date().toISOString();
 function user(username: string, full_name: string, extra: Partial<Record<string, unknown>> = {}) {
   return {
-    username, full_name, roles: ["SALE_POSTING", "REPORTS", "DEVICES"], locations: ["HO"],
+    username, full_name, roles: ["SALE_POSTING", "REPORTS", "DEVICES", "ECOM"], locations: ["HO"],
     is_admin: false, is_builtin: false, is_active: true, must_change_password: false,
     created_at: daysAgo(20) + "T09:00:00", created_by: "admin", updated_at: null, updated_by: null,
     last_login_at: daysAgo(1) + "T10:15:00", ...extra,
@@ -359,6 +359,124 @@ on("POST", "/api/devices/terminals/:t/retire", ({ params, body }) => {
   return { retired: params[0] };
 });
 
+// ---------- e-com orders (V2 Dispatch store portal, /portal/api/*) ----------
+
+const ECOM_TRANSITIONS: Record<string, [string[], string]> = {
+  ACCEPT: [["NEW"], "ACCEPTED"], REJECT: [["NEW", "ACCEPTED"], "REJECTED"], BILL: [["ACCEPTED"], "BILLED"], DELIVER: [["BILLED"], "DELIVERED"],
+};
+const CUSTOMERS = ["Anjali Singh", "Rahul Gupta", "Meena Kumari", "Vikas Yadav", "Pooja Mishra", "Arjun Rao", "Neha Jha", "Sanjay Paswan"];
+const CITIES: Record<string, [string, string, string]> = {
+  HD01: ["New Delhi", "Delhi", "110024"], HD07: ["Ghaziabad", "Uttar Pradesh", "201001"], HD22: ["Patna", "Bihar", "800001"],
+  HD31: ["Ranchi", "Jharkhand", "834001"], HD45: ["Lucknow", "Uttar Pradesh", "226001"],
+};
+const ecomOrders = Array.from({ length: 24 }, (_, n) => {
+  const g = rnd("ecom" + n);
+  const store = STORES[n % STORES.length];
+  const vendor = n % 3 === 0 ? "GH" : "UT";
+  const status = ["NEW", "NEW", "ACCEPTED", "BILLED", "DELIVERED", "NEW", "ACCEPTED", "REJECTED"][n % 8];
+  const date = daysAgo(Math.floor(n / 5));
+  const [city, state, pin] = CITIES[store.code];
+  const items = Array.from({ length: 1 + Math.floor(g() * 3) }, (_, i) => {
+    const mrp = r2(299 + Math.floor(g() * 15) * 100), discount = r2(mrp * 0.1), sale = r2(mrp - discount), gst = r2(sale * 0.025);
+    return { SALES_ORDER_CODE: "", ITEM_NO: i + 1, ITEM_SKU: `SKU${100200 + n * 7 + i}`, ST_CD: store.code, MRP: mrp, DISCOUNT: discount,
+      SALE_VALUE: sale, SHIPPING_CHARGES: 0, CGST_RATE: 2.5, SGST_RATE: 2.5, IGST_RATE: 0, CGST_VALUE: gst, SGST_VALUE: gst, IGST_VALUE: 0 };
+  });
+  const code = `${vendor}-${260000 + n * 13}`;
+  items.forEach((i) => (i.SALES_ORDER_CODE = code));
+  const value = r2(items.reduce((a, i) => a + i.SALE_VALUE + i.CGST_VALUE + i.SGST_VALUE, 0));
+  const cod = g() > 0.55;
+  const created = `${date}T${String(9 + (n % 10)).padStart(2, "0")}:${String((n * 7) % 60).padStart(2, "0")}:00`;
+  const history: any[] = [];
+  const step = (from: string | null, to: string, remarks: string | null) =>
+    history.push({ FROM_STATUS: from, TO_STATUS: to, REMARKS: remarks, CHANGED_BY: "Ravi Kumar", CHANGED_AT: created.replace("T0", "T1"), ST_CD: store.code });
+  if (["ACCEPTED", "BILLED", "DELIVERED"].includes(status)) step("NEW", "ACCEPTED", null);
+  if (["BILLED", "DELIVERED"].includes(status)) step("ACCEPTED", "BILLED", `MPOS bill ${store.code}B${4100 + n}, Rs ${value}`);
+  if (status === "DELIVERED") step("BILLED", "DELIVERED", "Handed to courier");
+  if (status === "REJECTED") step("NEW", "REJECTED", "Item out of stock");
+  const billed = ["BILLED", "DELIVERED"].includes(status);
+  return {
+    head: {
+      SALES_ORDER_CODE: code, DISPLAY_ORDER_CODE: `${vendor}${88000 + n}`, VENDOR_NAME: vendor, ST_CD: store.code, ASSIGNED_STORE: null,
+      STORE_CODE: store.code, STORE_NAME: store.name, DISPLAY_ORDER_DATE: date, DISPLAY_ORDER_TIME: created.slice(11),
+      CUSTOMER_CODE: `C${50000 + n}`, CUSTOMER_NAME: CUSTOMERS[n % CUSTOMERS.length], CHANNEL: vendor === "GH" ? "APP" : "WEB",
+      NOTIFICATION_EMAIL: `customer${n}@example.com`, IS_COD: cod, PAYMENT_INSTRUMENT: cod ? "COD" : "PREPAID",
+      SHIPPING_CHARGES: value < 999 ? 49 : 0, GIFTWRAP_CHARGES: 0, COD_CHARGES: cod ? 30 : 0, PICK_FROM_STORE: store.code,
+      ORDER_STATUS: status, STATUS_UPDATED_AT: created, STORE_REMARKS: null, CREATED_AT: created, UPDATED_AT: created,
+      MPOS_BILL_NO: billed ? `${store.code}B${4100 + n}` : null, MPOS_BILL_DATE: billed ? date : null,
+      MPOS_BILL_AMOUNT: billed ? value : null, BILLED_BY: billed ? "Ravi Kumar" : null,
+    } as Record<string, any>,
+    items,
+    address: {
+      SALES_ORDER_CODE: code, SHIP_TO_NAME: CUSTOMERS[n % CUSTOMERS.length], SHIP_TO_ADDRESSLINE: `${10 + n}, Sector ${1 + (n % 9)}`,
+      SHIP_TO_CITY: city, SHIP_TO_STATE: state, SHIP_TO_PINCODE: pin, SHIP_TO_PHONE: `98${String(10000000 + n * 7919).slice(0, 8)}`,
+    },
+    history,
+    received: [{ LOAD_ID: `mock-load-${n}`, PROCESS_STATUS: "LOADED", ERROR_MESSAGE: null, RECEIVED_AT: created }],
+    value,
+  };
+}).sort((a, b) => (a.head.CREATED_AT < b.head.CREATED_AT ? 1 : -1)); // newest first, like the real query
+
+function ecomRow(o: (typeof ecomOrders)[number]) {
+  const h = o.head;
+  return {
+    SALES_ORDER_CODE: h.SALES_ORDER_CODE, DISPLAY_ORDER_CODE: h.DISPLAY_ORDER_CODE, VENDOR_NAME: h.VENDOR_NAME, STORE_CODE: h.STORE_CODE,
+    DISPLAY_ORDER_DATE: h.DISPLAY_ORDER_DATE, DISPLAY_ORDER_TIME: h.DISPLAY_ORDER_TIME, CUSTOMER_NAME: h.CUSTOMER_NAME, IS_COD: h.IS_COD,
+    PAYMENT_INSTRUMENT: h.PAYMENT_INSTRUMENT, ORDER_STATUS: h.ORDER_STATUS, CREATED_AT: h.CREATED_AT, UPDATED_AT: h.UPDATED_AT,
+    MPOS_BILL_NO: h.MPOS_BILL_NO, SHIP_TO_CITY: o.address.SHIP_TO_CITY, SHIP_TO_PINCODE: o.address.SHIP_TO_PINCODE,
+    LINES: o.items.length, ORDER_VALUE: o.value,
+  };
+}
+
+/** Same replies (and error shape {status, error_code, message}) as app/portal.py. */
+async function ecomMock(req: IncomingMessage, res: ServerResponse, url: URL) {
+  const fail = (status: number, error_code: string, message: string) =>
+    send(res, status, JSON.stringify({ status: "ERROR", error_code, message }));
+  const env = url.searchParams.get("env") || "dev";
+  if (!["dev", "test"].includes(env)) return fail(400, "UNKNOWN_ENV", "portal is only open for: dev, test");
+  const path = url.pathname.slice("/portal/api".length);
+  const ok = (body: unknown) => send(res, 200, JSON.stringify(body));
+
+  if (path === "/info")
+    return ok({ env, schema: env === "test" ? "ECOM_TEST" : "dbo", vendors: ["GH", "UT"], billing_ready: true,
+      envs: [{ env: "dev", schema: "dbo" }, { env: "test", schema: "ECOM_TEST" }] });
+  if (path === "/stores")
+    return ok(STORES.map((s) => {
+      const mine = ecomOrders.filter((o) => o.head.STORE_CODE === s.code);
+      return { STORE_CODE: s.code, STORE_NAME: s.name, STORE_CITY: s.state, ORDERS: mine.length,
+        NEW_ORDERS: mine.filter((o) => o.head.ORDER_STATUS === "NEW").length };
+    }));
+  if (path === "/orders" && req.method === "GET") {
+    const store = url.searchParams.get("store"), status = url.searchParams.get("status");
+    return ok(ecomOrders.filter((o) => (!store || o.head.STORE_CODE === store) && (!status || o.head.ORDER_STATUS === status)).map(ecomRow));
+  }
+  const m = path.match(/^\/orders\/([^/]+)(\/action)?$/);
+  const o = m && ecomOrders.find((x) => x.head.SALES_ORDER_CODE === decodeURIComponent(m[1]));
+  if (!m) return fail(404, "NOT_FOUND", "no such endpoint in the mock");
+  if (!o) return fail(404, "NOT_FOUND", `order ${decodeURIComponent(m[1])} not found`);
+  if (!m[2]) {
+    const { value: _v, ...detail } = o;
+    return ok({ ...detail, billing_ready: true });
+  }
+  const act = (await readBody(req)) ?? {};
+  const rule = ECOM_TRANSITIONS[act.action];
+  if (!rule || !act.staff) return fail(422, "VALIDATION_FAILED", "action and staff are required");
+  const [from, to] = rule;
+  const current = o.head.ORDER_STATUS;
+  if (!from.includes(current)) return fail(409, "WRONG_STATUS", `order is ${current}; ${act.action.toLowerCase()} needs ${from.join(" or ")}`);
+  if (act.action === "REJECT" && !act.remarks) return fail(422, "VALIDATION_FAILED", "a reason is required to reject an order");
+  let note = act.remarks ?? null;
+  if (act.action === "BILL") {
+    if (!act.bill_no || !act.bill_date || act.bill_amount == null) return fail(422, "VALIDATION_FAILED", "MPOS bill needs: bill_no, bill_date, bill_amount");
+    const other = ecomOrders.find((x) => x !== o && x.head.MPOS_BILL_NO === act.bill_no && x.head.STORE_CODE === o.head.STORE_CODE);
+    if (other) return fail(409, "BILL_NO_USED", `bill ${act.bill_no} is already used for order ${other.head.SALES_ORDER_CODE}`);
+    Object.assign(o.head, { MPOS_BILL_NO: act.bill_no, MPOS_BILL_DATE: act.bill_date, MPOS_BILL_AMOUNT: act.bill_amount, BILLED_BY: act.staff });
+    note = `MPOS bill ${act.bill_no}, Rs ${act.bill_amount}` + (act.remarks ? ` - ${act.remarks}` : "");
+  }
+  Object.assign(o.head, { ORDER_STATUS: to, UPDATED_AT: now(), STATUS_UPDATED_AT: now() });
+  o.history.push({ FROM_STATUS: current, TO_STATUS: to, REMARKS: note, CHANGED_BY: act.staff, CHANGED_AT: now(), ST_CD: o.head.STORE_CODE });
+  return ok({ status: "SUCCESS", sales_order_code: o.head.SALES_ORDER_CODE, from_status: current });
+}
+
 // ---------- plugin ----------
 
 function send(res: ServerResponse, status: number, body: string, type = "application/json", extra: Record<string, string> = {}) {
@@ -378,6 +496,7 @@ export function mockApi(): Plugin {
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const url = new URL(req.url ?? "/", "http://x");
+        if (url.pathname.startsWith("/portal/api/")) return ecomMock(req, res, url);
         if (!url.pathname.startsWith("/api/")) return next();
         const method = req.method ?? "GET";
         try {

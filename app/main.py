@@ -9,6 +9,10 @@ Vendors post orders the same way they did before:
 
 The vendor comes from the URL and must match the API key; ?env= picks
 the schema (dev -> DataV2.dbo).
+
+This is also the one-portal server: the MPOS Collection APIs (mpos/, /api/auth,
+/api/reports, /api/devices, ...) and the React portal (mpos-frontend/dist, at /)
+are served from here too. The portal's E-com tab reads /portal/api.
 """
 from __future__ import annotations
 
@@ -22,6 +26,7 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, Query, Request
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import ValidationError
@@ -31,6 +36,7 @@ from app.config import Settings, settings as default_settings
 from app.models import VendorOrder
 from app.portal import PortalRepository, build_router
 from app.repository import OrderConflict, OrderRepository
+from mpos.main import include_routes as include_mpos_routes, lifespan as mpos_lifespan, mount_frontend
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("v2dispatch.api")
@@ -38,7 +44,9 @@ log = logging.getLogger("v2dispatch.api")
 app = FastAPI(
     title="V2 Dispatch API",
     version="0.1.0",
-    description="Receives e-commerce orders from portal vendors (UT, GH) into SQL Server (DataV2).",
+    description="Receives e-commerce orders from portal vendors (UT, GH) into SQL Server (DataV2), "
+                "and serves the MPOS Collection portal (sale posting, reports, mPOS devices, e-com orders).",
+    lifespan=mpos_lifespan,
 )
 
 
@@ -116,7 +124,11 @@ def get_read_repo() -> ReadRepository:
 
 
 @app.exception_handler(RequestValidationError)
-async def _request_invalid(_: Request, exc: RequestValidationError):
+async def _request_invalid(request: Request, exc: RequestValidationError):
+    path = request.url.path
+    if path.startswith("/api/") and not path.startswith("/api/v1/"):
+        # MPOS routes keep FastAPI's {"detail": ...}, which the portal screens read
+        return await request_validation_exception_handler(request, exc)
     errors = [{"field": _field_path(tuple(p for p in e["loc"] if p != "body")), "message": e["msg"]}
               for e in exc.errors()]
     return JSONResponse(
@@ -300,3 +312,8 @@ from app.azure_sim import build_local_router, build_router as build_azure_sim  #
 
 app.include_router(build_azure_sim(get_pool, get_settings, ApiError))
 app.include_router(build_local_router(get_pool, get_settings, ApiError))
+
+
+# ---------- MPOS Collection (one portal): its /api routes, then the React portal at / ----------
+include_mpos_routes(app)
+mount_frontend(app)  # last: every route above takes precedence over the static files
