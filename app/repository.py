@@ -1,20 +1,22 @@
-"""All SQL Server SQL for receiving vendor orders.
+"""All PostgreSQL SQL for receiving vendor orders.
 
 save_raw     -> ORDER_RAW, its own statement, so the JSON is kept even if
                 the order itself fails later.
 upsert_order -> ORDER_HEAD + ORDER_ITEM + ORDER_ADDRESS in ONE transaction:
                 all saved, or nothing saved.
 
-Every write is a MERGE on the key: a re-sent order updates the existing
-rows instead of adding copies. The first read takes an update lock on the
-order, so two copies of the same order posted at once run one after the other.
+Every write is an INSERT ... ON CONFLICT on the key: a re-sent order updates
+the existing rows instead of adding copies. The transaction first takes a lock
+on the order code (pg_advisory_xact_lock), so two copies of the same order
+posted at once run one after the other - also when the order is brand new
+and there is no row yet to lock.
 """
 from __future__ import annotations
 
 import logging
 from typing import Protocol
 
-from app.db import NOW, run
+from app.db import NOW, dict_rows, run, schema_of
 from app.models import OrderAddress, OrderHead, OrderItem, VendorOrder
 
 log = logging.getLogger("v2dispatch.repository")
@@ -47,18 +49,18 @@ class OrderRepository(Protocol):
 
 
 # ---------------------------------------------------------------------------
-# Column lists with SQL Server types. Values are cast explicitly so dates,
+# Column lists with PostgreSQL types. Values are cast explicitly so dates,
 # times and decimals land in the right type.
 # ---------------------------------------------------------------------------
 
-TEXT = "NVARCHAR(4000)"
+TEXT = "TEXT"
 
 HEAD_COLS: dict[str, str] = {
     "SALES_ORDER_CODE": TEXT, "DISPLAY_ORDER_CODE": TEXT, "ST_CD": TEXT,
     "DISPLAY_ORDER_DATE": "DATE", "DISPLAY_ORDER_TIME": "TIME(0)",
     "CUSTOMER_CODE": TEXT, "CUSTOMER_NAME": TEXT, "CUSTOMER_GST_NO": TEXT,
     "CHANNEL": TEXT, "NOTIFICATION_EMAIL": TEXT, "NOTIFICATION_MOBILE": TEXT,
-    "CASH_ON_DELIVERY": TEXT, "IS_COD": "BIT", "PAYMENT_INSTRUMENT": TEXT,
+    "CASH_ON_DELIVERY": TEXT, "IS_COD": "BOOLEAN", "PAYMENT_INSTRUMENT": TEXT,
     "SHIPPING_CHARGES": "DECIMAL(12,2)", "GIFTWRAP_CHARGES": "DECIMAL(12,2)", "COD_CHARGES": "DECIMAL(12,2)",
     "PICK_FROM_STORE": TEXT, "PREIMIMIM_DELIVERY": TEXT,
     "VENDOR_NAME": TEXT, "LAST_LOAD_ID": TEXT,
@@ -79,9 +81,9 @@ for _f, _info in OrderAddress.model_fields.items():
 ADDRESS_COLS["LAST_LOAD_ID"] = TEXT
 
 
-def build_merge(table: str, cols: dict[str, str], keys: tuple[str, ...],
-                insert_only: dict[str, str] | None = None) -> str:
-    """MERGE one row given as %(NAME)s parameters.
+def build_upsert(table: str, cols: dict[str, str], keys: tuple[str, ...],
+                 insert_only: dict[str, str] | None = None) -> str:
+    """INSERT ... ON CONFLICT for one row given as %(NAME)s parameters.
 
     insert_only: extra columns set only when the row is new (e.g. status).
     On update, every column in `cols` except the keys is overwritten and
@@ -89,15 +91,12 @@ def build_merge(table: str, cols: dict[str, str], keys: tuple[str, ...],
     ASSIGNED_STORE, ITEM_STATUS ...) are never touched by a re-send.
     """
     insert_only = insert_only or {}
-    select = ",\n    ".join(f"CAST(%({c})s AS {t}) AS {c}" for c, t in cols.items())
-    on = " AND ".join(f"t.{k} = s.{k}" for k in keys)
-    upd = ",\n    ".join([f"{c} = s.{c}" for c in cols if c not in keys] + [f"UPDATED_AT = {NOW}"])
     ins_cols = ", ".join(list(cols) + list(insert_only))
-    ins_vals = ", ".join([f"s.{c}" for c in cols] + list(insert_only.values()))
+    ins_vals = ",\n    ".join([f"CAST(%({c})s AS {t})" for c, t in cols.items()] + list(insert_only.values()))
+    upd = ",\n    ".join([f"{c} = EXCLUDED.{c}" for c in cols if c not in keys] + [f"UPDATED_AT = {NOW}"])
     return (
-        f"MERGE INTO {table} WITH (HOLDLOCK) AS t\nUSING (SELECT\n    {select}\n) AS s\nON {on}\n"
-        f"WHEN MATCHED THEN UPDATE SET\n    {upd}\n"
-        f"WHEN NOT MATCHED THEN INSERT ({ins_cols})\nVALUES ({ins_vals});"
+        f"INSERT INTO {table} ({ins_cols})\nVALUES (\n    {ins_vals}\n)\n"
+        f"ON CONFLICT ({', '.join(keys)}) DO UPDATE SET\n    {upd}"
     )
 
 
@@ -123,13 +122,14 @@ def address_params(code: str, a: OrderAddress, load_id: str) -> dict:
     return p
 
 
-class SqlServerRepository:
+class PgRepository:
     def __init__(self, pool):
         self._pool = pool
 
     @staticmethod
     def _t(schema: str, table: str) -> str:
-        return f"[{schema}].[{table}]"
+        # schema = target "database.schema"; unquoted, so ORDER_HEAD is order_head
+        return f"{schema_of(schema)}.{table}"
 
     # ---------- ORDER_RAW ----------
 
@@ -141,8 +141,8 @@ class SqlServerRepository:
             "VALUES (%(id)s, %(code)s, %(vendor)s, %(payload)s)"
         )
         params = {"id": load_id, "code": (order_code or None) and order_code[:50],
-                  "vendor": vendor, "payload": payload_text}
-        with self._pool.connection() as conn:
+                  "vendor": vendor, "payload": payload_text.replace("\x00", "")}  # PostgreSQL text can't hold NUL
+        with self._pool.connection(schema) as conn:
             run(conn.cursor(), sql, params)
 
     def mark_raw(self, schema, load_id, status, error=None):
@@ -150,8 +150,15 @@ class SqlServerRepository:
             f"UPDATE {self._t(schema, 'ORDER_RAW')} "
             "SET PROCESS_STATUS = %(s)s, ERROR_MESSAGE = %(e)s WHERE LOAD_ID = %(id)s"
         )
-        with self._pool.connection() as conn:
+        with self._pool.connection(schema) as conn:
             run(conn.cursor(), sql, {"s": status, "e": (error or None) and error[:2000], "id": load_id})
+
+    def get_raw(self, schema, load_id) -> dict | None:
+        with self._pool.connection(schema) as conn:
+            got = dict_rows(run(conn.cursor(),
+                                f"SELECT LOAD_ID, VENDOR_NAME, PAYLOAD, PROCESS_STATUS FROM {self._t(schema, 'ORDER_RAW')} "
+                                "WHERE LOAD_ID = %(id)s", {"id": load_id}))
+        return got[0] if got else None
 
     # ---------- order tables ----------
 
@@ -161,13 +168,14 @@ class SqlServerRepository:
         addr_t = self._t(schema, "ORDER_ADDRESS")
         code = order.ET_HEAD.SALES_ORDER_CODE
 
-        with self._pool.transaction() as cur:
-            # UPDLOCK + HOLDLOCK: a second copy of this order waits here
-            # until the first one is committed, then sees it as existing.
+        with self._pool.transaction(schema) as cur:
+            # a second copy of this order waits here until the first one is
+            # committed, then sees it as existing (works before the row exists)
+            run(cur, "SELECT pg_advisory_xact_lock(hashtextextended(%(k)s, 0))",
+                {"k": f"{schema.lower()}.order_head.{code}"})
             existing = run(
                 cur,
-                f"SELECT VENDOR_NAME, ORDER_STATUS FROM {head_t} WITH (UPDLOCK, HOLDLOCK) "
-                "WHERE SALES_ORDER_CODE = %(c)s",
+                f"SELECT VENDOR_NAME, ORDER_STATUS FROM {head_t} WHERE SALES_ORDER_CODE = %(c)s FOR UPDATE",
                 {"c": code},
             ).fetchall()
             for other_vendor, status in existing:
@@ -184,25 +192,24 @@ class SqlServerRepository:
             action = "UPDATED" if existing else "CREATED"
 
             run(cur,
-                build_merge(head_t, HEAD_COLS, ("SALES_ORDER_CODE",),
-                            insert_only={"ORDER_STATUS": "'NEW'"}),
+                build_upsert(head_t, HEAD_COLS, ("SALES_ORDER_CODE",),
+                             insert_only={"ORDER_STATUS": "'NEW'"}),
                 head_params(order.ET_HEAD, vendor, load_id))
 
             for it in order.ET_ITEM:
                 run(cur,
-                    build_merge(item_t, ITEM_COLS, ("SALES_ORDER_CODE", "ITEM_NO"),
-                                insert_only={"ITEM_STATUS": "'NEW'"}),
+                    build_upsert(item_t, ITEM_COLS, ("SALES_ORDER_CODE", "ITEM_NO"),
+                                 insert_only={"ITEM_STATUS": "'NEW'"}),
                     item_params(code, it, load_id))
             # lines the vendor dropped on a re-send (only possible while NEW)
-            keep = ", ".join(str(int(it.ITEM_NO)) for it in order.ET_ITEM)
-            run(cur, f"DELETE FROM {item_t} WHERE SALES_ORDER_CODE = %(c)s AND ITEM_NO NOT IN ({keep})",
-                {"c": code})
+            run(cur, f"DELETE FROM {item_t} WHERE SALES_ORDER_CODE = %(c)s AND NOT (ITEM_NO = ANY(%(keep)s))",
+                {"c": code, "keep": [int(it.ITEM_NO) for it in order.ET_ITEM]})
 
             if order.ET_ADD is not None:
-                run(cur, build_merge(addr_t, ADDRESS_COLS, ("SALES_ORDER_CODE",)),
+                run(cur, build_upsert(addr_t, ADDRESS_COLS, ("SALES_ORDER_CODE",)),
                     address_params(code, order.ET_ADD, load_id))
             return action
 
     def ping(self):
         with self._pool.connection() as conn:
-            conn.cursor().execute("SELECT 1").fetchall()
+            conn.execute("SELECT 1").fetchall()

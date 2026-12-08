@@ -25,7 +25,7 @@ from typing import Literal, Protocol
 from fastapi import APIRouter, Depends, Header, Path, Query, Request
 from fastapi.concurrency import run_in_threadpool
 
-from app.db import dict_rows, run
+from app.db import dict_rows, run, schema_of
 
 ORDER_STATUSES = ("NEW", "ACCEPTED", "BILLED", "DELIVERED", "REJECTED")
 LOAD_STATUSES = ("RECEIVED", "LOADED", "REJECTED", "FAILED")
@@ -44,7 +44,7 @@ class ReadRepository(Protocol):
 
 
 # ---------------------------------------------------------------------------
-# SQL Server implementation
+# PostgreSQL implementation
 # ---------------------------------------------------------------------------
 
 STORE = "COALESCE(h.ASSIGNED_STORE, h.ST_CD)"
@@ -55,16 +55,16 @@ ORDER_SUMMARY = f"""h.SALES_ORDER_CODE, h.DISPLAY_ORDER_CODE, h.VENDOR_NAME, {ST
 LOAD_COLS = "LOAD_ID, SALES_ORDER_CODE, VENDOR_NAME, RECEIVED_AT, PROCESS_STATUS, ERROR_MESSAGE"
 
 
-class SqlServerReadRepository:
+class PgReadRepository:
     def __init__(self, pool):
         self._pool = pool
 
     @staticmethod
     def _t(schema, table):
-        return f"[{schema}].[{table}]"
+        return f"{schema_of(schema)}.{table}"  # schema = target "database.schema"; unquoted -> lower case
 
-    def _rows(self, sql, params=None) -> list[dict]:
-        with self._pool.connection() as conn:
+    def _rows(self, target, sql, params=None) -> list[dict]:
+        with self._pool.connection(target) as conn:
             return dict_rows(run(conn.cursor(), sql, params))
 
     def list_orders(self, schema, vendor, status, store, date_from, date_to, limit, offset):
@@ -78,7 +78,7 @@ class SqlServerReadRepository:
         if date_to:
             where.append("h.DISPLAY_ORDER_DATE <= %(dt)s"); p["dt"] = date_to
         cond = " AND ".join(where)
-        rows = self._rows(
+        rows = self._rows(schema, 
             f"""SELECT {ORDER_SUMMARY}, COUNT(*) OVER () AS TOTAL_ROWS
                 FROM {self._t(schema, 'ORDER_HEAD')} h
                 LEFT JOIN (SELECT SALES_ORDER_CODE, COUNT(*) AS LINES,
@@ -88,7 +88,7 @@ class SqlServerReadRepository:
                        ON i.SALES_ORDER_CODE = h.SALES_ORDER_CODE
                 WHERE {cond}
                 ORDER BY h.CREATED_AT DESC, h.SALES_ORDER_CODE
-                OFFSET %(off)s ROWS FETCH NEXT %(lim)s ROWS ONLY""", p)
+                LIMIT %(lim)s OFFSET %(off)s""", p)
         total = rows[0].pop("TOTAL_ROWS") if rows else self._count(schema, cond, p)
         for r in rows[1:]:
             r.pop("TOTAL_ROWS", None)
@@ -96,25 +96,25 @@ class SqlServerReadRepository:
 
     def _count(self, schema, cond, p):
         # page past the end: still report how many there are
-        return self._rows(f"SELECT COUNT(*) AS N FROM {self._t(schema, 'ORDER_HEAD')} h WHERE {cond}", p)[0]["N"]
+        return self._rows(schema, f"SELECT COUNT(*) AS N FROM {self._t(schema, 'ORDER_HEAD')} h WHERE {cond}", p)[0]["N"]
 
     def head(self, schema, vendor, code):
-        rows = self._rows(
+        rows = self._rows(schema, 
             f"SELECT h.*, {STORE} AS STORE_CODE FROM {self._t(schema, 'ORDER_HEAD')} h "
             "WHERE h.SALES_ORDER_CODE = %(c)s AND h.VENDOR_NAME = %(v)s", {"c": code, "v": vendor})
         return rows[0] if rows else None
 
     def items(self, schema, code):
-        return self._rows(f"SELECT * FROM {self._t(schema, 'ORDER_ITEM')} WHERE SALES_ORDER_CODE = %(c)s "
+        return self._rows(schema, f"SELECT * FROM {self._t(schema, 'ORDER_ITEM')} WHERE SALES_ORDER_CODE = %(c)s "
                           "ORDER BY ITEM_NO", {"c": code})
 
     def address(self, schema, code):
-        rows = self._rows(f"SELECT * FROM {self._t(schema, 'ORDER_ADDRESS')} WHERE SALES_ORDER_CODE = %(c)s",
+        rows = self._rows(schema, f"SELECT * FROM {self._t(schema, 'ORDER_ADDRESS')} WHERE SALES_ORDER_CODE = %(c)s",
                           {"c": code})
         return rows[0] if rows else None
 
     def status_log(self, schema, code):
-        return self._rows(f"SELECT * FROM {self._t(schema, 'ORDER_STATUS_LOG')} WHERE SALES_ORDER_CODE = %(c)s "
+        return self._rows(schema, f"SELECT * FROM {self._t(schema, 'ORDER_STATUS_LOG')} WHERE SALES_ORDER_CODE = %(c)s "
                           "ORDER BY CHANGED_AT, LOG_ID", {"c": code})
 
     def loads(self, schema, vendor, code, status, limit, offset):
@@ -124,20 +124,20 @@ class SqlServerReadRepository:
         if status:
             where.append("PROCESS_STATUS = %(st)s"); p["st"] = status
         cond = " AND ".join(where)
-        rows = self._rows(
+        rows = self._rows(schema, 
             f"""SELECT {LOAD_COLS}, COUNT(*) OVER () AS TOTAL_ROWS FROM {self._t(schema, 'ORDER_RAW')}
                 WHERE {cond} ORDER BY RECEIVED_AT DESC, LOAD_ID
-                OFFSET %(off)s ROWS FETCH NEXT %(lim)s ROWS ONLY""", p)
+                LIMIT %(lim)s OFFSET %(off)s""", p)
         if rows:
             total = rows[0]["TOTAL_ROWS"]
         else:
-            total = self._rows(f"SELECT COUNT(*) AS N FROM {self._t(schema, 'ORDER_RAW')} WHERE {cond}", p)[0]["N"]
+            total = self._rows(schema, f"SELECT COUNT(*) AS N FROM {self._t(schema, 'ORDER_RAW')} WHERE {cond}", p)[0]["N"]
         for r in rows:
             r.pop("TOTAL_ROWS", None)
         return rows, total
 
     def load(self, schema, vendor, load_id):
-        rows = self._rows(f"SELECT {LOAD_COLS}, PAYLOAD FROM {self._t(schema, 'ORDER_RAW')} "
+        rows = self._rows(schema, f"SELECT {LOAD_COLS}, PAYLOAD FROM {self._t(schema, 'ORDER_RAW')} "
                           "WHERE LOAD_ID = %(l)s AND VENDOR_NAME = %(v)s", {"l": load_id, "v": vendor})
         return rows[0] if rows else None
 

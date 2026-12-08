@@ -5,8 +5,8 @@ That API only inserts the JSON into ORDER_RAW. The simulator therefore:
     POST /sim/azure/send      sends the JSON to AZURE_ORDER_URL (from this server,
                               so the browser has no CORS problem) and then finds
                               the ORDER_RAW row it wrote
-    POST /sim/azure/process   runs <schema>.usp_PROCESS_ORDER_RAW on that row,
-                              like the SQL Agent job would, and reads back
+    POST /sim/azure/process   distributes that row (process_order_raw below),
+                              like the old SQL Agent job did, and reads back
                               ORDER_HEAD / ORDER_ITEM / ORDER_ADDRESS
     GET  /sim/azure/info      whether AZURE_ORDER_URL is set (the URL itself is not shown)
 
@@ -18,12 +18,17 @@ import asyncio
 import ipaddress
 import json
 import time
+from decimal import Decimal
 
 import httpx
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.concurrency import run_in_threadpool
 
-from app.db import dict_rows, run
+from pydantic import ValidationError
+
+from app.db import dict_rows, run, schema_of
+from app.models import VendorOrder
+from app.repository import OrderConflict, PgRepository
 
 
 def guard(get_settings, error_cls):
@@ -43,9 +48,11 @@ def guard(get_settings, error_cls):
 
 RAW_COLS = "LOAD_ID, SALES_ORDER_CODE, VENDOR_NAME, RECEIVED_AT, PROCESS_STATUS, ERROR_MESSAGE, PAYLOAD"
 # The Azure insert may not fill SALES_ORDER_CODE, so also match on the JSON.
-CODE_MATCH = """(SALES_ORDER_CODE = %(c)s OR (ISJSON(PAYLOAD) = 1 AND
-                 COALESCE(JSON_VALUE(PAYLOAD, '$.ET_HEAD.SALES_ORDER_CODE'),
-                          JSON_VALUE(PAYLOAD, '$.ET_HEAD[0].SALES_ORDER_CODE')) = %(c)s))"""
+# CASE (not AND) so ::jsonb is only tried on text that is valid JSON.
+CODE_MATCH = """(SALES_ORDER_CODE = %(c)s OR
+                 CASE WHEN PAYLOAD IS JSON OBJECT
+                      THEN COALESCE(PAYLOAD::jsonb #>> '{ET_HEAD,SALES_ORDER_CODE}',
+                                    PAYLOAD::jsonb #>> '{ET_HEAD,0,SALES_ORDER_CODE}') END = %(c)s)"""
 
 
 def _order_code(text: str) -> str | None:
@@ -59,6 +66,51 @@ def _order_code(text: str) -> str | None:
         return None
 
 
+def process_order_raw(repo, schema: str, load_id: str) -> dict:
+    """Python version of the old SQL Server procedure usp_PROCESS_ORDER_RAW:
+    validate one stored ORDER_RAW payload, write it to the order tables and
+    mark the row LOADED / REJECTED / FAILED. Returns the same result fields
+    (STATUS, HTTP_STATUS, ACTION, ERROR_CODE, MESSAGE, SALES_ORDER_CODE,
+    VENDOR, ITEMS, LOAD_ID, ERRORS)."""
+    raw = repo.get_raw(schema, load_id)
+    if raw is None:
+        raise LookupError(f"LOAD_ID {load_id} not found in {schema_of(schema)}.ORDER_RAW")
+    vendor, text = raw["VENDOR_NAME"], raw["PAYLOAD"] or ""
+    res = {"STATUS": "ERROR", "HTTP_STATUS": None, "ACTION": None, "ERROR_CODE": None, "MESSAGE": None,
+           "SALES_ORDER_CODE": _order_code(text), "VENDOR": vendor, "ITEMS": None, "LOAD_ID": load_id, "ERRORS": None}
+
+    def reject(http, code, msg, errors=None):
+        res.update(HTTP_STATUS=http, ERROR_CODE=code, MESSAGE=msg,
+                   ERRORS=json.dumps(errors) if errors else None)
+        repo.mark_raw(schema, load_id, "REJECTED", res["ERRORS"] or msg)
+        return res
+
+    try:
+        data = json.loads(text, parse_float=Decimal)
+    except ValueError:
+        return reject(400, "INVALID_JSON", "body is not valid JSON")
+    if not isinstance(data, dict):
+        return reject(400, "INVALID_JSON", "body must be a JSON object")
+    try:
+        order = VendorOrder.model_validate(data)
+    except ValidationError as e:
+        errors = [{"field": ".".join(str(p) for p in err["loc"]), "message": err["msg"]} for err in e.errors()]
+        return reject(422, "VALIDATION_FAILED", "order has invalid or missing fields", errors)
+
+    res["SALES_ORDER_CODE"] = order.ET_HEAD.SALES_ORDER_CODE
+    try:
+        action = repo.upsert_order(schema, order, vendor, load_id)
+    except OrderConflict as c:
+        return reject(409, c.code, c.message)
+    except Exception as e:
+        repo.mark_raw(schema, load_id, "FAILED", f"database error: {e}"[:2000])
+        res.update(HTTP_STATUS=503, ERROR_CODE="DB_UNAVAILABLE", MESSAGE="order not saved, please retry")
+        return res
+    repo.mark_raw(schema, load_id, "LOADED", None)
+    res.update(STATUS="SUCCESS", HTTP_STATUS=201 if action == "CREATED" else 200, ACTION=action,
+               ITEMS=len(order.ET_ITEM))
+    return res
+
 def build_router(get_pool, get_settings, error_cls) -> APIRouter:
     router = APIRouter(prefix="/sim/azure", include_in_schema=False,
                        dependencies=[Depends(guard(get_settings, error_cls))])
@@ -69,8 +121,8 @@ def build_router(get_pool, get_settings, error_cls) -> APIRouter:
             raise error_cls(400, "UNKNOWN_ENV", f"env must be one of: {', '.join(sorted(cfg.env_schemas))}")
         return schema
 
-    def rows(pool, sql, params=None):
-        with pool.connection() as conn:
+    def rows(pool, target, sql, params=None):
+        with pool.connection(target) as conn:
             return dict_rows(run(conn.cursor(), sql, params))
 
     def match(code, vendor):
@@ -80,15 +132,15 @@ def build_router(get_pool, get_settings, error_cls) -> APIRouter:
     def raw_ids(pool, schema, code, vendor):
         cond, p = match(code, vendor)
         return {r["LOAD_ID"] for r in rows(
-            pool, f"SELECT TOP 200 LOAD_ID FROM [{schema}].[ORDER_RAW] WHERE {cond} ORDER BY RECEIVED_AT DESC", p)}
+            pool, schema, f"SELECT LOAD_ID FROM {schema_of(schema)}.ORDER_RAW WHERE {cond} ORDER BY RECEIVED_AT DESC LIMIT 200", p)}
 
     def newest_raw(pool, schema, code, load_id=None, vendor=None):
         if load_id:
-            got = rows(pool, f"SELECT {RAW_COLS} FROM [{schema}].[ORDER_RAW] WHERE LOAD_ID = %(l)s", {"l": load_id})
+            got = rows(pool, schema, f"SELECT {RAW_COLS} FROM {schema_of(schema)}.ORDER_RAW WHERE LOAD_ID = %(l)s", {"l": load_id})
         else:
             cond, p = match(code, vendor)
-            got = rows(pool, f"SELECT TOP 1 {RAW_COLS} FROM [{schema}].[ORDER_RAW] WHERE {cond} "
-                             "ORDER BY RECEIVED_AT DESC", p)
+            got = rows(pool, schema, f"SELECT {RAW_COLS} FROM {schema_of(schema)}.ORDER_RAW WHERE {cond} "
+                             "ORDER BY RECEIVED_AT DESC LIMIT 1", p)
         return got[0] if got else None
 
     async def db(fn, *args):
@@ -159,19 +211,16 @@ def build_router(get_pool, get_settings, error_cls) -> APIRouter:
                 raise error_cls(404, "NOT_FOUND", "LOAD_ID not in ORDER_RAW")
             result, ran = None, False
             if raw["PROCESS_STATUS"] == "RECEIVED":
-                with pool.connection() as conn:
-                    got = dict_rows(run(conn.cursor(), f"EXEC [{schema}].usp_PROCESS_ORDER_RAW "
-                                                       "@LOAD_ID = %(l)s, @RETURN_RESULT = 1", {"l": load_id}))
-                result, ran = (got[0] if got else None), True
+                result, ran = process_order_raw(PgRepository(pool), schema, load_id), True
                 raw = newest_raw(pool, schema, None, load_id)
             code = (result or {}).get("SALES_ORDER_CODE") or raw["SALES_ORDER_CODE"] or _order_code(raw["PAYLOAD"] or "")
             head = items = address = None
             if code:
-                h = rows(pool, f"SELECT * FROM [{schema}].[ORDER_HEAD] WHERE SALES_ORDER_CODE = %(c)s", {"c": code})
+                h = rows(pool, schema, f"SELECT * FROM {schema_of(schema)}.ORDER_HEAD WHERE SALES_ORDER_CODE = %(c)s", {"c": code})
                 head = h[0] if h else None
-                items = rows(pool, f"SELECT * FROM [{schema}].[ORDER_ITEM] WHERE SALES_ORDER_CODE = %(c)s "
+                items = rows(pool, schema, f"SELECT * FROM {schema_of(schema)}.ORDER_ITEM WHERE SALES_ORDER_CODE = %(c)s "
                                    "ORDER BY ITEM_NO", {"c": code})
-                a = rows(pool, f"SELECT * FROM [{schema}].[ORDER_ADDRESS] WHERE SALES_ORDER_CODE = %(c)s", {"c": code})
+                a = rows(pool, schema, f"SELECT * FROM {schema_of(schema)}.ORDER_ADDRESS WHERE SALES_ORDER_CODE = %(c)s", {"c": code})
                 address = a[0] if a else None
             return {"ran_procedure": ran, "result": result, "raw": raw, "sales_order_code": code,
                     "head": head, "items": items, "address": address}
@@ -195,8 +244,8 @@ def build_local_router(get_pool, get_settings, error_cls) -> APIRouter:
             raise error_cls(400, "UNKNOWN_ENV", f"env must be one of: {', '.join(sorted(cfg.env_schemas))}")
         return schema
 
-    def rows(pool, sql, params=None):
-        with pool.connection() as conn:
+    def rows(pool, target, sql, params=None):
+        with pool.connection(target) as conn:
             return dict_rows(run(conn.cursor(), sql, params))
 
     async def db(fn, *args):
@@ -237,7 +286,7 @@ def build_local_router(get_pool, get_settings, error_cls) -> APIRouter:
     @router.get("/load", dependencies=[Depends(local_only)])
     async def load(env: str, load_id: str = Query(..., max_length=36), cfg=Depends(get_settings), pool=Depends(get_pool)):
         schema = schema_for(env, cfg)
-        got = await db(rows, pool, f"SELECT {RAW_COLS} FROM [{schema}].[ORDER_RAW] WHERE LOAD_ID = %(l)s", {"l": load_id})
+        got = await db(rows, pool, schema, f"SELECT {RAW_COLS} FROM {schema_of(schema)}.ORDER_RAW WHERE LOAD_ID = %(l)s", {"l": load_id})
         return got[0] if got else None
 
     @router.get("/order", dependencies=[Depends(local_only)])
@@ -245,9 +294,9 @@ def build_local_router(get_pool, get_settings, error_cls) -> APIRouter:
         schema = schema_for(env, cfg)
 
         def work():
-            h = rows(pool, f"SELECT * FROM [{schema}].[ORDER_HEAD] WHERE SALES_ORDER_CODE = %(c)s", {"c": code})
-            i = rows(pool, f"SELECT * FROM [{schema}].[ORDER_ITEM] WHERE SALES_ORDER_CODE = %(c)s ORDER BY ITEM_NO", {"c": code})
-            a = rows(pool, f"SELECT * FROM [{schema}].[ORDER_ADDRESS] WHERE SALES_ORDER_CODE = %(c)s", {"c": code})
+            h = rows(pool, schema, f"SELECT * FROM {schema_of(schema)}.ORDER_HEAD WHERE SALES_ORDER_CODE = %(c)s", {"c": code})
+            i = rows(pool, schema, f"SELECT * FROM {schema_of(schema)}.ORDER_ITEM WHERE SALES_ORDER_CODE = %(c)s ORDER BY ITEM_NO", {"c": code})
+            a = rows(pool, schema, f"SELECT * FROM {schema_of(schema)}.ORDER_ADDRESS WHERE SALES_ORDER_CODE = %(c)s", {"c": code})
             return {"head": h[0] if h else None, "items": i, "address": a[0] if a else None}
 
         return await db(work)

@@ -23,7 +23,9 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.db import NOW, dict_rows, run
+import psycopg
+
+from app.db import NOW, dict_rows, run, schema_of
 
 log = logging.getLogger("v2dispatch.portal")
 
@@ -77,7 +79,7 @@ class PortalRepository(Protocol):
 
 
 # ---------------------------------------------------------------------------
-# SQL Server implementation
+# PostgreSQL implementation
 # ---------------------------------------------------------------------------
 
 STORE_EXPR = "COALESCE(h.ASSIGNED_STORE, h.ST_CD)"
@@ -89,7 +91,7 @@ def store_master_sql(table: str) -> str:
             f"FROM {table} GROUP BY ST_CD)")
 
 
-class SqlServerPortalRepository:
+class PgPortalRepository:
     def __init__(self, pool, store_master: str = "dbo.STORE_PLANT_MASTER"):
         self._pool = pool
         self._stores = store_master_sql(store_master)
@@ -97,10 +99,10 @@ class SqlServerPortalRepository:
 
     @staticmethod
     def _t(schema, table):
-        return f"[{schema}].[{table}]"
+        return f"{schema_of(schema)}.{table}"  # schema = target "database.schema"; unquoted -> lower case
 
-    def _query(self, sql, params=None) -> list[dict]:
-        with self._pool.connection() as conn:
+    def _query(self, target, sql, params=None) -> list[dict]:
+        with self._pool.connection(target) as conn:
             return dict_rows(run(conn.cursor(), sql, params))
 
     def billing_ready(self, schema):
@@ -110,19 +112,19 @@ class SqlServerPortalRepository:
         hit = self._ready.get(schema)
         if hit and time.monotonic() - hit[0] < 60:
             return hit[1]
-        rows = self._query(
-            """SELECT COUNT(*) AS N FROM INFORMATION_SCHEMA.COLUMNS
-                WHERE TABLE_SCHEMA = %(s)s AND (
-                      (TABLE_NAME = 'ORDER_HEAD' AND COLUMN_NAME = 'MPOS_BILL_NO')
-                   OR (TABLE_NAME = 'ORDER_STATUS_LOG' AND COLUMN_NAME = 'LOG_ID'))""",
-            {"s": schema},
+        rows = self._query(schema, 
+            """SELECT COUNT(*) AS N FROM information_schema.columns
+                WHERE table_schema = lower(%(s)s) AND (
+                      (table_name = 'order_head' AND column_name = 'mpos_bill_no')
+                   OR (table_name = 'order_status_log' AND column_name = 'log_id'))""",
+            {"s": schema_of(schema)},
         )
         ready = rows[0]["N"] == 2
         self._ready[schema] = (time.monotonic(), ready)
         return ready
 
     def stores(self, schema):
-        return self._query(
+        return self._query(schema, 
             f"""SELECT {STORE_EXPR} AS STORE_CODE, MAX(w.NAME1) AS STORE_NAME, MAX(w.ORT01) AS STORE_CITY,
                        COUNT(*) AS ORDERS,
                        SUM(CASE WHEN h.ORDER_STATUS = 'NEW' THEN 1 ELSE 0 END) AS NEW_ORDERS
@@ -140,8 +142,8 @@ class SqlServerPortalRepository:
             where.append("h.ORDER_STATUS = %(status)s")
             params["status"] = status
         cond = ("WHERE " + " AND ".join(where)) if where else ""
-        return self._query(
-            f"""SELECT TOP 500 h.SALES_ORDER_CODE, h.DISPLAY_ORDER_CODE, h.VENDOR_NAME, {STORE_EXPR} AS STORE_CODE,
+        return self._query(schema, 
+            f"""SELECT h.SALES_ORDER_CODE, h.DISPLAY_ORDER_CODE, h.VENDOR_NAME, {STORE_EXPR} AS STORE_CODE,
                        h.DISPLAY_ORDER_DATE, h.DISPLAY_ORDER_TIME, h.CUSTOMER_NAME, h.IS_COD,
                        h.PAYMENT_INSTRUMENT, h.ORDER_STATUS, h.CREATED_AT, h.UPDATED_AT,
                        {"h.MPOS_BILL_NO" if self.billing_ready(schema) else "NULL"} AS MPOS_BILL_NO,
@@ -155,32 +157,33 @@ class SqlServerPortalRepository:
                            FROM {self._t(schema, 'ORDER_ITEM')} GROUP BY SALES_ORDER_CODE) i
                        ON i.SALES_ORDER_CODE = h.SALES_ORDER_CODE
                 {cond}
-                ORDER BY h.CREATED_AT DESC""",
+                ORDER BY h.CREATED_AT DESC
+                LIMIT 500""",
             params,
         )
 
     def order(self, schema, code):
         p = {"c": code}
-        head = self._query(
+        head = self._query(schema, 
             f"""SELECT h.*, {STORE_EXPR} AS STORE_CODE, w.NAME1 AS STORE_NAME
                 FROM {self._t(schema, 'ORDER_HEAD')} h
                 LEFT JOIN {self._stores} w ON w.WERKS = {STORE_EXPR}
                 WHERE h.SALES_ORDER_CODE = %(c)s""", p)
         if not head:
             return None
-        items = self._query(
+        items = self._query(schema, 
             f"SELECT * FROM {self._t(schema, 'ORDER_ITEM')} WHERE SALES_ORDER_CODE = %(c)s ORDER BY ITEM_NO", p)
-        addr = self._query(
+        addr = self._query(schema, 
             f"SELECT * FROM {self._t(schema, 'ORDER_ADDRESS')} WHERE SALES_ORDER_CODE = %(c)s", p)
         ready = self.billing_ready(schema)
-        history = self._query(
+        history = self._query(schema, 
             f"""SELECT FROM_STATUS, TO_STATUS, REMARKS, CHANGED_BY, CHANGED_AT, ST_CD
                 FROM {self._t(schema, 'ORDER_STATUS_LOG')} WHERE SALES_ORDER_CODE = %(c)s
                 ORDER BY CHANGED_AT, LOG_ID""", p) if ready else []
-        raw = self._query(
-            f"""SELECT TOP 20 LOAD_ID, PROCESS_STATUS, ERROR_MESSAGE, RECEIVED_AT
+        raw = self._query(schema, 
+            f"""SELECT LOAD_ID, PROCESS_STATUS, ERROR_MESSAGE, RECEIVED_AT
                 FROM {self._t(schema, 'ORDER_RAW')} WHERE SALES_ORDER_CODE = %(c)s
-                ORDER BY RECEIVED_AT DESC""", p)
+                ORDER BY RECEIVED_AT DESC LIMIT 20""", p)
         return {"head": head[0], "items": items, "address": addr[0] if addr else None,
                 "history": history, "received": raw, "billing_ready": ready}
 
@@ -190,13 +193,13 @@ class SqlServerPortalRepository:
         allowed_from, to_status = TRANSITIONS[act.action]
         if not self.billing_ready(schema):
             raise PortalError(409, "BILLING_NOT_SET_UP",
-                              "store actions need sql/sqlserver_01_create_tables.sql to be run first")
+                              "store actions need the database migrations: python -m tools.db_migrate")
 
-        with self._pool.transaction() as cur:
+        with self._pool.transaction(schema) as cur:
             row = run(
                 cur,
-                f"SELECT ORDER_STATUS, COALESCE(ASSIGNED_STORE, ST_CD) FROM {head_t} WITH (UPDLOCK) "
-                "WHERE SALES_ORDER_CODE = %(c)s",
+                f"SELECT ORDER_STATUS, COALESCE(ASSIGNED_STORE, ST_CD) FROM {head_t} "
+                "WHERE SALES_ORDER_CODE = %(c)s FOR UPDATE",
                 {"c": code},
             ).fetchone()
             if row is None:
@@ -220,8 +223,8 @@ class SqlServerPortalRepository:
             elif act.action == "BILL":
                 other = run(
                     cur,
-                    f"SELECT TOP 1 SALES_ORDER_CODE FROM {head_t} WHERE MPOS_BILL_NO = %(b)s "
-                    "AND COALESCE(ASSIGNED_STORE, ST_CD) = %(s)s AND SALES_ORDER_CODE <> %(c)s",
+                    f"SELECT SALES_ORDER_CODE FROM {head_t} WHERE MPOS_BILL_NO = %(b)s "
+                    "AND COALESCE(ASSIGNED_STORE, ST_CD) = %(s)s AND SALES_ORDER_CODE <> %(c)s LIMIT 1",
                     {"b": act.bill_no, "s": store, "c": code},
                 ).fetchone()
                 if other:
@@ -283,8 +286,9 @@ def build_router(get_repo, get_settings, error_cls, get_order_repo, ingest) -> A
         except Exception as e:
             log.exception("portal database call failed")
             text = str(e)
-            if "Invalid column name" in text or "Invalid object name" in text:
-                raise error_cls(500, "RUN_SQL_SETUP", "tables missing: run sql/sqlserver_01_create_tables.sql")
+            if isinstance(e, (psycopg.errors.UndefinedTable, psycopg.errors.UndefinedColumn,
+                              psycopg.errors.InvalidSchemaName)):
+                raise error_cls(500, "RUN_SQL_SETUP", "tables missing: run python -m tools.db_migrate")
             raise error_cls(503, "DB_UNAVAILABLE", "database problem, please retry")
 
     @router.get("/portal", include_in_schema=False)

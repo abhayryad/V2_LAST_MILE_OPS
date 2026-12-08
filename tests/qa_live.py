@@ -471,7 +471,7 @@ def main():
     if ("UT", ENV) not in KEYS or ("GH", ENV) not in KEYS:
         sys.exit(f"VENDOR_API_KEYS in .env needs UT.{ENV} and GH.{ENV} keys")
     R = Runner(args.base)
-    print(f"Run id {RUN} -> order codes QA-{RUN}-*  in {CFG.db_name}.{SCHEMA}\n")
+    print(f"Run id {RUN} -> order codes QA-{RUN}-*  in PostgreSQL {SCHEMA.lower()}\n")
     t0 = time.time()
     scenarios(R)
     passed = sum(r["ok"] for r in R.results)

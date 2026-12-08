@@ -8,7 +8,7 @@ Vendors post orders the same way they did before:
     Body:   {"ET_HEAD": {...}, "ET_ADD": {...}, "ET_ITEM": [{...}]}
 
 The vendor comes from the URL and must match the API key; ?env= picks
-the schema (dev -> DataV2.dbo).
+the schema (dev -> PostgreSQL ecom.dbo, test -> ecom.ecom_test).
 
 This is also the one-portal server: the MPOS Collection APIs (mpos/, /api/auth,
 /api/reports, /api/devices, ...) and the React portal (mpos-frontend/dist, at /)
@@ -44,7 +44,7 @@ log = logging.getLogger("v2dispatch.api")
 app = FastAPI(
     title="V2 Dispatch API",
     version="0.1.0",
-    description="Receives e-commerce orders from portal vendors (UT, GH) into SQL Server (DataV2), "
+    description="Receives e-commerce orders from portal vendors (UT, GH) into PostgreSQL (database ecom), "
                 "and serves the MPOS Collection portal (sale posting, reports, mPOS devices, e-com orders).",
     lifespan=mpos_lifespan,
 )
@@ -90,10 +90,10 @@ def get_settings() -> Settings:
 
 @lru_cache(maxsize=1)
 def _sql_repo() -> OrderRepository:
-    from app.db import SqlServerPool
-    from app.repository import SqlServerRepository
+    from app.db import PgPool
+    from app.repository import PgRepository
 
-    return SqlServerRepository(SqlServerPool(default_settings))
+    return PgRepository(PgPool(default_settings))
 
 
 def get_repo() -> OrderRepository:
@@ -102,10 +102,10 @@ def get_repo() -> OrderRepository:
 
 @lru_cache(maxsize=1)
 def _sql_portal_repo() -> PortalRepository:
-    from app.portal import SqlServerPortalRepository
+    from app.portal import PgPortalRepository
 
     # shares the connection pool with the order intake
-    return SqlServerPortalRepository(_sql_repo()._pool, default_settings.store_master)
+    return PgPortalRepository(_sql_repo()._pool, default_settings.store_master)
 
 
 def get_portal_repo() -> PortalRepository:
@@ -114,9 +114,9 @@ def get_portal_repo() -> PortalRepository:
 
 @lru_cache(maxsize=1)
 def _sql_read_repo() -> ReadRepository:
-    from app.api_v1 import SqlServerReadRepository
+    from app.api_v1 import PgReadRepository
 
-    return SqlServerReadRepository(_sql_repo()._pool)
+    return PgReadRepository(_sql_repo()._pool)
 
 
 def get_read_repo() -> ReadRepository:
@@ -201,7 +201,7 @@ async def health_db(repo: OrderRepository = Depends(get_repo)):
         await run_in_threadpool(repo.ping)
     except Exception:
         log.exception("database ping failed")
-        raise ApiError(503, "DB_UNAVAILABLE", "SQL Server is not reachable")
+        raise ApiError(503, "DB_UNAVAILABLE", "PostgreSQL is not reachable")
     return {"status": "UP", "database": "UP"}
 
 
@@ -219,7 +219,7 @@ async def health_db(repo: OrderRepository = Depends(get_repo)):
 async def receive_order(
     vendor: str,
     request: Request,
-    env: str = Query(..., description="dev = DataV2 order tables (dbo)"),
+    env: str = Query(..., description="dev = order tables in schema dbo, test = schema ecom_test"),
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
     repo: OrderRepository = Depends(get_repo),
     cfg: Settings = Depends(get_settings),
@@ -303,7 +303,7 @@ app.include_router(build_router(get_portal_repo, get_settings, ApiError, get_rep
 app.include_router(build_api_v1(get_read_repo, get_settings, ApiError, get_repo, ingest_order))
 
 
-# ---------- simulator "Azure" mode: your API writes ORDER_RAW, the procedure splits it ----------
+# ---------- simulator "Azure" mode: your API writes ORDER_RAW, process_order_raw splits it ----------
 def get_pool():
     return _sql_repo()._pool
 

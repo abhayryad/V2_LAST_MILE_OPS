@@ -3,7 +3,8 @@
 One server (`app.main`, port 8010) for two things:
 
 - **V2 Dispatch** – receives e-commerce orders from the portal vendors (UT, GH) and saves them
-  in SQL Server (`192.168.151.28`, database `DataV2`, default schema `dbo`).
+  in PostgreSQL on server 24 (pgAdmin: `v2_central`): database `main` = dev, `test` = test, schema `ecom` in each.
+  Moved from SQL Server DataV2 on 8-Dec-2026; `tools/pg_migrate.py` copied the old rows.
 - **MPOS portal** at `http://localhost:8010/` – the MPOS Collection app (brought in from
   `abhayryad/MPOS-Collection`): Sale Posting Download, Reports, mPOS Devices, Admin, and the
   **E-com Orders** tab, where stores accept, bill in MPOS and deliver the vendor orders above.
@@ -21,7 +22,8 @@ One server (`app.main`, port 8010) for two things:
 
 Roles (Admin → User Management): `SALE_POSTING`, `REPORTS`, `DEVICES`, `ECOM` (E-com Orders).
 Admins see every tab. Users and login history live in Snowflake (`V2RETAIL.BRONZE.MPOS_USERS`,
-`MPOS_AUTH_HISTORY`), so MPOS login needs the `SNOWFLAKE_*` settings plus `MPOS_SECRET_KEY` and
+`MPOS_AUTH_HISTORY`), so MPOS login needs Snowflake account/user settings and an OAuth access token
+(`SNOWFLAKE_TOKEN`; existing `.env` files may keep the token in `SNOWFLAKE_PASSWORD`), plus `MPOS_SECRET_KEY` and
 `MPOS_ADMIN_PASSWORD` in `.env`. The MPOS sale tables are read with `SQL28_USER`/`SQL28_PWD`,
 or with the Windows login when `SQL28_PWD` is empty (same as the V2 Dispatch side).
 
@@ -36,7 +38,7 @@ Body:    { "ET_HEAD": {...}, "ET_ADD": {...}, "ET_ITEM": [ {...} ] }
 ```
 
 - The vendor comes from the URL and must match the API key. `VENDOR_NAME` in the JSON is ignored.
-- `env=dev` writes to the `dbo` tables in DataV2, `env=test` to the copy in schema `ECOM_TEST`
+- `env=dev` writes to `main.ecom` (PostgreSQL), `env=test` to `test.ecom` (`ENV_SCHEMAS=dev=main.ecom;test=test.ecom`)
   (`ENV_SCHEMAS=dev=dbo;test=ECOM_TEST`). Each vendor has a separate key per env (`UT.test=...`).
   Other envs are closed until added to `ENV_SCHEMAS`.
 - Store portal: `/portal?env=dev` or `/portal?env=test` (switch with "Tables" in the header).
@@ -103,6 +105,10 @@ curl.exe "http://localhost:8010/api/v1/orders?status=NEW&limit=10" -H "X-API-Key
 
 ## Using the database without this Python API (e.g. an Azure API)
 
+> **Since the move to PostgreSQL this section describes the old SQL Server set-up.** The procedures
+> below are not ported; an outside API that only writes `ORDER_RAW` must now write the PostgreSQL
+> table, and `app.azure_sim.process_order_raw` (Python) does what `usp_PROCESS_ORDER_RAW` did.
+
 `sql/sqlserver_02_order_procs.sql` puts the whole "save raw JSON, check it,
 split it into ORDER_HEAD / ORDER_ITEM / ORDER_ADDRESS" step inside SQL Server,
 with the same rules and replies as the Python code. Any API then only has to
@@ -128,7 +134,7 @@ Re-process one stored payload by hand: `EXEC dbo.usp_PROCESS_ORDER_RAW @LOAD_ID 
 ### Simulator against another server (optional)
 
 `/simulator` → **Another server** sends the order to your API, finds the `ORDER_RAW` row it wrote,
-runs `usp_PROCESS_ORDER_RAW` on it (in place of the SQL Agent job) and shows the order tables.
+distributes it with `process_order_raw` (in place of the old SQL Agent job) and shows the order tables.
 Set in `.env`, then restart:
 ```
 AZURE_ORDER_URL=https://<your host>/ECOMM_ORDER_POST_{vendor}?env={env}
@@ -141,7 +147,7 @@ AZURE_API_KEY=
 
 ```powershell
 pip install -r requirements.txt
-copy .env.example .env      # then set vendor keys, Snowflake and MPOS_* (Windows login is used for SQL Server)
+copy .env.example .env      # then set DATABASE_URL, vendor keys, Snowflake and MPOS_*
 npm --prefix mpos-frontend install
 npm --prefix mpos-frontend run build     # again after every frontend change (served at once, no restart)
 python -m uvicorn app.main:app --port 8010
@@ -167,12 +173,34 @@ Test call (PowerShell):
 curl.exe -X POST "http://localhost:8010/ECOMM_ORDER_POST_UT?env=dev" -H "Content-Type: application/json" -H "X-API-Key: change-me-ut-dev" --data "@sample_order.json"
 ```
 
-## Tests
+## Database changes (migrations)
 
-Set up the tables once:
+Every table change is a numbered file in `sql/migrations/` (`001_initial.sql`, `002_...sql`, ...).
+`python -m tools.db_migrate` runs the files a database has not had yet, each in one transaction, and
+records them in `public.schema_migrations`. Never edit a file that has already run: add the next number.
 ```powershell
-sqlcmd -S 192.168.151.28 -E -C -d DataV2 -i sql\sqlserver_01_create_tables.sql
+python -m tools.db_migrate             # every database in ENV_SCHEMAS (main and/or test)
+python -m tools.db_migrate --db test   # one database
+python -m tools.db_migrate --status    # what has run / what is waiting
+python -m tools.pg_smoke               # runs one test order through every SQL path in test.ecom
 ```
+`python -m tools.pg_migrate` was the one-time copy of the old SQL Server rows (`--stores-only` refreshes store names).
+
+## Test and production (server 24)
+
+| Copy | Folder | Git branch | Port | Database |
+|---|---|---|---|---|
+| Test | `D:\V2_LAST_MILE_OPS_TEST` | `develop` | 8011 | `test` (env `test`) |
+| Production | `D:\V2_LAST_MILE_OPS` | `main` | 8010 | `main` (env `dev`) |
+
+Push to `develop` -> within 5 minutes the test copy updates. Merge `develop` into `main` -> production updates.
+The scheduled task `V2_LAST_MILE_OPS_DEPLOY` (`D:\Setup\deploy\deploy-poll.ps1`, every 5 minutes) fetches,
+fast-forwards each copy, runs `pip install` / the frontend build when those files changed, runs
+`tools.db_migrate` on that copy's database, restarts it and checks `/health/db`. If any step fails the
+copy goes back to the commit it had and keeps running; see `D:\Setup\deploy\deploy.log`.
+Do not edit files in the server folders by hand: the update only fast-forwards.
+
+## Tests
 
 
 No database needed (uses an in-memory stand-in). Runs the V2 Dispatch tests and the MPOS tests
@@ -185,15 +213,19 @@ python -m unittest discover -s tests -t .
 
 | File | What it does |
 |---|---|
-| `sql/sqlserver_01_create_tables.sql` | Creates the 5 order tables in DataV2 `dbo` (safe to re-run) |
+| `sql/migrations/` | Numbered database changes; `001_initial.sql`: schema `ecom` with the 5 order tables, empty `sales_raw`, `master.store_plant_master` |
+| `tools/db_migrate.py` | Runs the migrations a database has not had yet |
+| `tools/pg_migrate.py` | One-time copy of the old SQL Server rows and store master, checks row counts |
+| `tools/pg_smoke.py` | End-to-end check of every SQL path against the real database |
+| `sql/sqlserver_01_create_tables.sql` | Old SQL Server version: the 5 order tables in DataV2 `dbo` |
 | `sql/sqlserver_ECOM_TEST_setup.sql` | Same tables + procedures in schema `ECOM_TEST` (made from the two dbo scripts) |
 | `sql/sqlserver_02_order_procs.sql` | Stored procedures that check the raw JSON and distribute it (for APIs other than this one) |
 | `sql/01_create_tables.sql`, `sql/02_add_billing.sql` | Old Snowflake version, kept for reference |
 | `app/main.py` | Endpoints, API key check, replies |
 | `app/models.py` | JSON shape and clean-up rules |
 | `app/api_v1.py` | REST API v1: read orders / items / address / status log / raw loads, send orders |
-| `app/repository.py` | All order SQL (raw insert, MERGE in one transaction) |
-| `app/db.py` | SQL Server login (pyodbc) and connection reuse |
+| `app/repository.py` | All order SQL (raw insert, INSERT ... ON CONFLICT in one transaction) |
+| `app/db.py` | PostgreSQL connection (psycopg, `DATABASE_URL`) and connection reuse |
 | `app/config.py` | Settings from `.env` |
 | `mpos/` | MPOS Collection backend: login and users (Snowflake), slips, reports, mPOS devices |
 | `mpos-frontend/` | The portal (React + Vite); `src/pages/Ecom.tsx` is the E-com Orders tab |
