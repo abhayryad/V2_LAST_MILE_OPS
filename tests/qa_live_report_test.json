@@ -1,5 +1,5 @@
 {
-  "run": "12041000",
+  "run": "12080857",
   "schema": "ECOM_TEST",
   "results": [
     {
@@ -18,7 +18,7 @@
         "PASS: status = 'NEW'",
         "PASS: vendor = 'UT'"
       ],
-      "secs": 2.9
+      "secs": 2.3
     },
     {
       "id": "2",
@@ -43,7 +43,7 @@
         "PASS: X: IS_COD = True",
         "PASS: X: COD_CHARGES = '25.00'"
       ],
-      "secs": 0.3
+      "secs": 0.5
     },
     {
       "id": "4",
@@ -78,7 +78,7 @@
         "PASS: email NULL = None",
         "PASS: GST NULL = None"
       ],
-      "secs": 0.1
+      "secs": 0.2
     },
     {
       "id": "7",
@@ -125,7 +125,7 @@
         "PASS: phone = '8888888888'",
         "PASS: name = 'Changed Name'"
       ],
-      "secs": 0.3
+      "secs": 0.2
     },
     {
       "id": "11",
@@ -135,7 +135,7 @@
         "PASS: HTTP = 200",
         "PASS: item nos = [1, 2]"
       ],
-      "secs": 0.2
+      "secs": 0.4
     },
     {
       "id": "12",
@@ -145,7 +145,7 @@
         "PASS: HTTP = 200",
         "PASS: item nos = [1, 2]"
       ],
-      "secs": 0.1
+      "secs": 0.5
     },
     {
       "id": "13",
@@ -157,7 +157,7 @@
         "PASS: vendor stays = 'UT'",
         "PASS: GH raw = 'REJECTED'"
       ],
-      "secs": 0.1
+      "secs": 0.4
     },
     {
       "id": "14",
@@ -168,7 +168,7 @@
         "PASS: error_code = 'ORDER_LOCKED'",
         "PASS: name unchanged = 'Test Customer'"
       ],
-      "secs": 0.1
+      "secs": 0.2
     },
     {
       "id": "15",
@@ -192,7 +192,7 @@
         "PASS: no head row = 0",
         "PASS: raw REJECTED = 'REJECTED'"
       ],
-      "secs": 0.0
+      "secs": 0.1
     },
     {
       "id": "17",
@@ -216,7 +216,7 @@
         "PASS: no head row = 0",
         "PASS: raw REJECTED = 'REJECTED'"
       ],
-      "secs": 0.3
+      "secs": 0.1
     },
     {
       "id": "18b",
@@ -264,7 +264,7 @@
         "PASS: no head row = 0",
         "PASS: raw REJECTED = 'REJECTED'"
       ],
-      "secs": 0.0
+      "secs": 0.1
     },
     {
       "id": "21",
@@ -288,7 +288,7 @@
         "PASS: no head row = 0",
         "PASS: raw REJECTED = 'REJECTED'"
       ],
-      "secs": 0.0
+      "secs": 0.1
     },
     {
       "id": "23a",
@@ -324,7 +324,7 @@
         "PASS: no head row = 0",
         "PASS: raw REJECTED = 'REJECTED'"
       ],
-      "secs": 0.1
+      "secs": 0.0
     },
     {
       "id": "25",
@@ -492,7 +492,7 @@
         "FAIL: HTTP = 404 (got 201)",
         "FAIL: nothing saved (raw rows) = 0 (got 1)"
       ],
-      "secs": 0.4
+      "secs": 0.3
     },
     {
       "id": "40",
@@ -514,7 +514,7 @@
         "PASS: head rows = 1",
         "PASS: item rows = 1"
       ],
-      "secs": 2.1
+      "secs": 2.2
     },
     {
       "id": "G1",
@@ -577,7 +577,7 @@
       "checks": [
         "PASS: accepted (HTTP 201)"
       ],
-      "secs": 0.2
+      "secs": 0.1
     },
     {
       "id": "G8",
@@ -622,7 +622,7 @@
       "checks": [
         "PASS: accepted (HTTP 201)"
       ],
-      "secs": 0.2
+      "secs": 0.1
     },
     {
       "id": "G13",
@@ -631,7 +631,7 @@
       "checks": [
         "PASS: accepted (HTTP 201)"
       ],
-      "secs": 0.2
+      "secs": 0.1
     },
     {
       "id": "G14",
@@ -640,7 +640,7 @@
       "checks": [
         "PASS: accepted (HTTP 201)"
       ],
-      "secs": 0.2
+      "secs": 0.1
     },
     {
       "id": "G15",
